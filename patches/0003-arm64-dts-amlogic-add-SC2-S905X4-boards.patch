@@ -1,0 +1,3537 @@
+From 66ee02cd868be63e6568c4e6ede71475b5222493 Mon Sep 17 00:00:00 2001
+From: PC6live <PC6live@users.noreply.github.com>
+Date: Sat, 14 Nov 2026 17:17:06 +0800
+Subject: [PATCH 3/4] arm64: dts: amlogic: add SC2 S905X4 boards
+
+Add meson-sc2.dtsi and S905X4 board DTS (ah212, gbit/Vontar X4,
+hk1-rbox-x4), the bifrost GPU dtsi and meson PWM DT binding.
+Forward-ported from lss717/linux-6.6 to mainline 6.18.59.
+---
+ arch/arm64/boot/dts/amlogic/Makefile          |    3 +
+ .../dts/amlogic/meson-sc2-s905x4-ah212.dts    |  503 +++++
+ .../dts/amlogic/meson-sc2-s905x4-gbit.dts     |  583 ++++++
+ .../amlogic/meson-sc2-s905x4-hk1-rbox-x4.dts  |  590 ++++++
+ arch/arm64/boot/dts/amlogic/meson-sc2.dtsi    | 1645 +++++++++++++++++
+ .../boot/dts/amlogic/mesong12a-bifrost.dtsi   |  109 ++
+ include/dt-bindings/pwm/meson.h               |   30 +
+ 7 files changed, 3463 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-ah212.dts
+ create mode 100644 arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-gbit.dts
+ create mode 100644 arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-hk1-rbox-x4.dts
+ create mode 100644 arch/arm64/boot/dts/amlogic/meson-sc2.dtsi
+ create mode 100644 arch/arm64/boot/dts/amlogic/mesong12a-bifrost.dtsi
+ create mode 100644 include/dt-bindings/pwm/meson.h
+
+diff --git a/arch/arm64/boot/dts/amlogic/Makefile b/arch/arm64/boot/dts/amlogic/Makefile
+index 619dce7..8da4674 100644
+--- a/arch/arm64/boot/dts/amlogic/Makefile
++++ b/arch/arm64/boot/dts/amlogic/Makefile
+@@ -97,6 +97,9 @@ dtb-$(CONFIG_ARCH_MESON) += meson-sm1-odroid-hc4.dtb
+ dtb-$(CONFIG_ARCH_MESON) += meson-sm1-sei610.dtb
+ dtb-$(CONFIG_ARCH_MESON) += meson-sm1-x96-air-gbit.dtb
+ dtb-$(CONFIG_ARCH_MESON) += meson-sm1-x96-air.dtb
++dtb-$(CONFIG_ARCH_MESON) += meson-sc2-s905x4-ah212.dtb
++dtb-$(CONFIG_ARCH_MESON) += meson-sc2-s905x4-gbit.dtb
++dtb-$(CONFIG_ARCH_MESON) += meson-sc2-s905x4-hk1-rbox-x4.dtb
+ 
+ # Overlays
+ meson-g12a-fbx8am-brcm-dtbs	:= meson-g12a-fbx8am.dtb meson-g12a-fbx8am-brcm.dtbo
+diff --git a/arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-ah212.dts b/arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-ah212.dts
+new file mode 100644
+index 0000000..8cbb658
+--- /dev/null
++++ b/arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-ah212.dts
+@@ -0,0 +1,503 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Copyright (c) 2019 Amlogic, Inc. All rights reserved.
++ *
++ * sibondt
++ */
++
++/dts-v1/;
++
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/leds/common.h>
++#include "meson-sc2.dtsi"
++
++/ {
++	model = "Amlogic S905X4";
++	compatible = "amlogic,sc2";
++	interrupt-parent = <&gic>;
++	#address-cells = <2>;
++	#size-cells = <2>;
++
++	aliases {
++		serial0 = &uart_B;
++		serial1 = &uart_E;
++		serial2 = &uart_C;
++		serial3 = &uart_D;
++		serial4 = &uart_A;
++		i2c0 = &i2c0;
++		i2c1 = &i2c1;
++		i2c2 = &i2c2;
++		i2c3 = &i2c3;
++		i2c4 = &i2c4;
++		spi1 = &spicc0;
++		spi2 = &spicc1;
++	};
++
++	memory {
++		device_type = "memory";
++		linux,usable-memory = <0x0 0x000000 0x0 0x80000000>;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++	};
++
++	emmc_pwrseq: emmc-pwrseq {
++		compatible = "mmc-pwrseq-emmc";
++		reset-gpios = <&gpio GPIOB_12 GPIO_ACTIVE_LOW>;
++	};
++
++	wifi32k: wifi32k {
++		compatible = "pwm-clock";
++		#clock-cells = <0>;
++		clock-frequency = <32768>;
++		pwms = <&pwm_ef 0 30518 0>; /* PWM_E at 32.768KHz */
++	};
++
++	sdio_pwrseq: sdio-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <&gpio GPIOX_6 GPIO_ACTIVE_LOW>;
++		clocks = <&wifi32k>;
++		clock-names = "ext_clock";
++	};
++
++	vdd_3v3: regulator-vdd_3v3 {
++                compatible = "regulator-fixed";
++                regulator-name = "VDD_3V3";
++                regulator-min-microvolt = <3300000>;
++                regulator-max-microvolt = <3300000>;
++        };
++
++	vdd_1v8: regulator-vdd_1v8 {
++                compatible = "regulator-fixed";
++                regulator-name = "VDD_1V8";
++                regulator-min-microvolt = <1800000>;
++                regulator-max-microvolt = <1800000>;
++        };
++
++	vbus_pwr: regulator-vbus_pwr {
++		compatible = "regulator-fixed";
++		regulator-name = "VBUS_PWR";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++//		vin-supply = <&vcc_5v>;
++
++		gpio = <&gpio GPIOH_6 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++	};
++
++	reserved-memory {
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		/* 16 MiB reserved for Hardware ROM Firmware */
++		hwrom_reserved: hwrom@0 {
++			reg = <0x0 0x0 0x0 0x1000000>;
++			no-map;
++		};
++
++		/* Reserved for ARM Trusted Firmware (BL31) */
++		secmon_reserved1: secmon@10000000 {
++			reg = <0x0 0x10000000 0x0 0x200000>;
++			no-map;
++		};
++
++		/* Reserved for ARM Trusted Firmware (BL31) */
++		secmon_reserved2: secmon@5000000 {
++			reg = <0x0 0x05000000 0x0 0x3400000>;
++			no-map;
++		};
++
++		linux,cma {
++			compatible = "shared-dma-pool";
++			reusable;
++			size = <0x0 0xbc00000>;
++			alignment = <0x0 0x400000>;
++			linux,cma-default;
++		};
++
++	};
++
++	cpu_opp_table0: cpu_opp_table0 {
++		compatible = "operating-points-v2";
++		status = "okay";
++		opp-shared;
++
++		opp00 {
++			opp-hz = /bits/ 64 <100000000>;
++			opp-microvolt = <779000>;
++		};
++		opp01 {
++			opp-hz = /bits/ 64 <250000000>;
++			opp-microvolt = <779000>;
++		};
++		opp02 {
++			opp-hz = /bits/ 64 <500000000>;
++			opp-microvolt = <779000>;
++		};
++		opp03 {
++			opp-hz = /bits/ 64 <667000000>;
++			opp-microvolt = <799000>;
++		};
++		opp04 {
++			opp-hz = /bits/ 64 <1000000000>;
++			opp-microvolt = <799000>;
++		};
++		opp05 {
++			opp-hz = /bits/ 64 <1200000000>;
++			opp-microvolt = <809000>;
++		};
++		opp06 {
++			opp-hz = /bits/ 64 <1404000000>;
++			opp-microvolt = <839000>;
++		};
++		opp07 {
++			opp-hz = /bits/ 64 <1500000000>;
++			opp-microvolt = <849000>;
++		};
++		opp08 {
++			opp-hz = /bits/ 64 <1608000000>;
++			opp-microvolt = <879000>;
++		};
++		opp09 {
++			opp-hz = /bits/ 64 <1704000000>;
++			opp-microvolt = <919000>;
++		};
++		opp10 {
++			opp-hz = /bits/ 64 <1800000000>;
++			opp-microvolt = <959000>;
++		};
++		opp11 {
++			opp-hz = /bits/ 64 <1908000000>;
++			opp-microvolt = <989000>;
++		};
++		opp12 {
++			opp-hz = /bits/ 64 <2004000000>;
++			opp-microvolt = <1019000>;
++		};
++	};
++
++	cpufreq-meson {
++		compatible = "amlogic,cpufreq-meson";
++		status = "okay";
++	};
++	i2c-led {
++		compatible = "i2c-gpio";
++		sda-gpios = <&gpio GPIOA_14 GPIO_ACTIVE_HIGH>;
++		i2c-gpio,sda-output-only;
++		scl-gpios = <&gpio GPIOA_15 GPIO_ACTIVE_HIGH>;
++		i2c-gpio,scl-output-only;
++		i2c-gpio,delay-us = <5>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		disp_7seg@24 {
++			compatible = "fudahisi,fd6551";
++			reg = <0x24>, <0x37>, <0x36>, <0x35>, <0x34>, <0x33>;
++			reg-names = "cmd", "grid_0", "grid_1", "grid_2", "grid_3", "symbols";
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			fudahisi,segment-mapping = /bits/ 8 <0 1 2 3 4 5 6>;
++
++			led@0 {
++				reg = <0>;
++				function = LED_FUNCTION_ALARM;
++			};
++
++			led@1 {
++				reg = <1>;
++				function = LED_FUNCTION_USB;
++			};
++
++			led@2 {
++				reg = <2>;
++				function = "pause";
++			};
++
++			led@3 {
++				reg = <3>;
++				function = "play";
++			};
++
++			led@4 {
++				reg = <4>;
++				function = "colon";
++			};
++
++			led@5 {
++				reg = <5>;
++				function = LED_FUNCTION_LAN;
++			};
++
++			led@6 {
++				reg = <6>;
++				function = LED_FUNCTION_WLAN;
++			};
++		};
++	};
++};
++
++&pwm_ij {
++	status = "okay";
++};
++
++&i2c2 {
++	status = "okay";
++	pinctrl-names="default";
++	pinctrl-0=<&i2c2_pins3>;
++	clock-frequency = <300000>;
++};
++
++&i2c3 {
++	status = "okay";
++	pinctrl-names="default";
++	pinctrl-0=<&i2c3_pins2>;
++	clock-frequency = <300000>; /* default 100k */
++};
++
++&vddcpu0 {
++	status = "okay";
++};
++
++&periphs_pinctrl {
++	tdm_a: tdm_a {
++		mux { /* GPIOX_11, GPIOX_10, GPIOX_8, GPIOX_9 */
++			groups = "tdm_sclk0",
++				"tdm_fs0",
++				"tdm_d3",
++				"tdm_d4";
++			function = "tdm";
++		};
++	};
++
++	tdmin_a: tdmin_a {
++		mux { /* GPIOX_8 */
++			groups = "tdma_din1";
++			function = "tdma_in";
++		};
++	};
++
++	tdmb_mclk: tdmb_mclk {
++		mux {
++			groups = "mclk0_a";
++			function = "mclk0";
++		};
++	};
++	tdmout_b: tdmout_b {
++		mux { /* GPIOA_1, GPIOA_2, GPIOA_3 */
++			groups = "tdmb_sclk",
++				"tdmb_fs",
++				"tdmb_dout0";
++			function = "tdmb_out";
++		};
++	};
++
++	tdmin_b:tdmin_b {
++		mux { /* GPIOA_4 */
++			groups = "tdmb_din1"
++				/*,"tdmb_slv_sclk", "tdmb_slv_fs"*/;
++			function = "tdmb_in";
++		};
++	};
++
++	tdmc_mclk: tdmc_mclk {
++		mux { /* GPIOA_11 */
++			groups = "mclk1_a";
++			function = "mclk1";
++		};
++	};
++
++	tdmout_c:tdmout_c {
++		mux { /* GPIOA_12, GPIOA_13 */
++			groups = "tdmc_sclk_a",
++				"tdmc_fs_a"
++				/*, "tdmc_dout0_a"
++				 *,	"tdmc_dout2"
++				 *, "tdmc_dout3"
++				 */;
++			function = "tdmc_out";
++		};
++	};
++
++	tdmin_c:tdmin_c {
++		mux { /* GPIOA_10 */
++			groups = "tdmc_din0_a";
++			function = "tdmc_in";
++		};
++	};
++
++	spdifin: spdifin {
++		mux {/* GPIOH_5 */
++			groups = "spdif_in_h";
++			function = "spdif_in";
++		};
++	};
++
++	pdmin: pdmin {
++		mux { /* GPIOC_0, GPIOC_4 */
++			groups = "pdm_din0_c",
++				"pdm_dclk_c";
++			function = "pdm";
++		};
++	};
++
++	spdifout: spdifout {
++		mux { /* GPIOD_10 */
++			groups = "spdif_out_d";
++			function = "spdif_out";
++		};
++	};
++
++	spdifout_a_mute: spdifout_a_mute {
++		mux { /* GPIOD_10 */
++			groups = "GPIOD_10";
++			function = "gpio_periphs";
++			output-low;
++		};
++	};
++
++	dvb_s_ts0_pins: dvb_s_ts0_pins {
++		tsin_a {
++			groups = "tsin_a_sop_d",
++				"tsin_a_valid_d",
++				"tsin_a_clk_d",
++				"tsin_a_din0_d";
++			function = "tsin_a";
++		};
++	};
++
++	dvb_s_ts1_pins: dvb_s_ts1_pins {
++		tsin_b {
++			groups = "tsin_b_sop",
++				"tsin_b_valid",
++				"tsin_b_clk",
++				"tsin_b_din0";
++			function = "tsin_b";
++		};
++	};
++
++	dvb_s_ts2_pins: dvb_s_ts2_pins {
++		tsin_c {
++			groups = "tsin_c_sop_z",
++				"tsin_c_valid_z",
++				"tsin_c_clk_z",
++				"tsin_c_din0_z";
++			function = "tsin_c";
++		};
++	};
++
++	dvb_s_ts3_pins: dvb_s_ts3_pins {
++		tsin_d {
++			groups = "tsin_d_sop_z",
++				"tsin_d_valid_z",
++				"tsin_d_clk_z",
++				"tsin_d_din0_z";
++			function = "tsin_d";
++		};
++	};
++}; /* end of periphs_pinctrl */
++
++&usb {
++	status = "okay";
++};
++
++/* SDIO */
++&sd_emmc_a {
++	status = "okay";
++	pinctrl-0 = <&sdio_pins>;
++	pinctrl-1 = <&sdio_clk_gate_pins>;
++	pinctrl-names = "default", "clk-gate";
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	bus-width = <4>;
++	cap-sd-highspeed;
++	sd-uhs-sdr50;
++	sd-uhs-ddr50;
++	sd-uhs-sdr104;
++	max-frequency = <200000000>;
++
++	non-removable;
++	disable-wp;
++	no-sd;
++	no-mmc;
++
++	mmc-pwrseq = <&sdio_pwrseq>;
++	vmmc-supply = <&vdd_3v3>;
++	vqmmc-supply = <&vdd_1v8>;
++};
++
++/* SD card */
++&sd_emmc_b {
++	status = "okay";
++	pinctrl-0 = <&sdcard_pins>;
++	pinctrl-1 = <&sdcard_clk_gate_pins>;
++	pinctrl-names = "sd_default", "clk-gate";
++
++	bus-width = <4>;
++	cap-sd-highspeed;
++	max-frequency = <200000000>;
++	disable-wp;
++
++	cd-gpios = <&gpio GPIOC_6 GPIO_ACTIVE_HIGH>;
++	cd-inverted;
++	vmmc-supply = <&vdd_3v3>;
++	vqmmc-supply = <&vdd_1v8>;
++};
++
++&sd_emmc_c {
++	status = "okay";
++	pinctrl-0 = <&emmc_pins>, <&emmc_ds_pins>;
++	pinctrl-1 = <&emmc_clk_gate_pins>;
++	pinctrl-names = "default", "clk-gate";
++
++	bus-width = <8>;
++	cap-mmc-highspeed;
++	mmc-ddr-1_8v;
++	mmc-hs200-1_8v;
++	mmc-hs400-1_8v;
++	max-frequency = <200000000>;
++	non-removable;
++	disable-wp;
++
++	mmc-pwrseq = <&emmc_pwrseq>;
++	vmmc-supply = <&vdd_3v3>;
++	vqmmc-supply = <&vdd_1v8>;
++};
++
++&saradc {
++	status = "okay";
++};
++
++&ethmac {
++	status = "okay";
++	phy-handle = <&internal_ephy>;
++	phy-mode = "rmii";
++};
++
++&spicc0 {
++	status = "disabled";
++	pinctrl-names = "default";
++	pinctrl-0 = <&spicc0_pins_x>;
++	cs-gpios = <&gpio GPIOX_10 0>;
++};
++
++&spicc1 {
++	status = "disabled";
++	pinctrl-names = "default";
++	pinctrl-0 = <&spicc1_pins_h>;
++	cs-gpios = <&gpio GPIOH_6 0>;
++};
++
++&pwm_ef {
++	pinctrl-0 = <&pwm_e_pins>;
++	pinctrl-names = "default";
++	status = "okay";
++};
++
++&uart_E {
++	status = "okay";
++	uart-has-rtscts;
++};
+diff --git a/arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-gbit.dts b/arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-gbit.dts
+new file mode 100644
+index 0000000..f4c4a19
+--- /dev/null
++++ b/arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-gbit.dts
+@@ -0,0 +1,583 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Copyright (c) 2019 Amlogic, Inc. All rights reserved.
++*
++* sibondt
++*/
++
++/dts-v1/;
++
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/leds/common.h>
++#include "meson-sc2.dtsi"
++
++/ {
++	model = "Amlogic S905X4";
++	compatible = "amlogic,sc2";
++	interrupt-parent = <&gic>;
++	#address-cells = <2>;
++	#size-cells = <2>;
++
++	aliases {
++		serial0 = &uart_B;
++		serial1 = &uart_E;
++		serial2 = &uart_C;
++		serial3 = &uart_D;
++		serial4 = &uart_A;
++		i2c0 = &i2c0;
++		i2c1 = &i2c1;
++		i2c2 = &i2c2;
++		i2c3 = &i2c3;
++		i2c4 = &i2c4;
++		spi1 = &spicc0;
++		spi2 = &spicc1;
++		mmc0 = &sd_emmc_a;	/* SDIO WiFi (BCM4339) */
++		mmc1 = &sd_emmc_b;	/* SD card */
++		mmc2 = &sd_emmc_c;	/* eMMC */
++	};
++
++	memory@0 {
++		device_type = "memory";
++		reg = <0x0 0x0 0x0 0xf0800000>;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++	};
++
++	hdmi-connector {
++		compatible = "hdmi-connector";
++		type = "a";
++
++		port {
++			hdmi_connector_in: endpoint {
++				remote-endpoint = <&hdmi_tx_tmds_out>;
++			};
++		};
++	};
++
++	emmc_pwrseq: emmc-pwrseq {
++		compatible = "mmc-pwrseq-emmc";
++		reset-gpios = <&gpio GPIOB_12 GPIO_ACTIVE_LOW>;
++	};
++
++	wifi32k: wifi32k {
++		compatible = "pwm-clock";
++		#clock-cells = <0>;
++		clock-frequency = <32768>;
++		pwms = <&pwm_ef 0 30518 0>; /* PWM_E at 32.768KHz */
++	};
++
++	sdio_pwrseq: sdio-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <&gpio GPIOX_6 GPIO_ACTIVE_LOW>;
++		clocks = <&wifi32k>;
++		clock-names = "ext_clock";
++	};
++
++	vdd_3v3: regulator-vdd_3v3 {
++                compatible = "regulator-fixed";
++                regulator-name = "VDD_3V3";
++                regulator-min-microvolt = <3300000>;
++                regulator-max-microvolt = <3300000>;
++        };
++
++	vdd_1v8: regulator-vdd_1v8 {
++                compatible = "regulator-fixed";
++                regulator-name = "VDD_1V8";
++                regulator-min-microvolt = <1800000>;
++                regulator-max-microvolt = <1800000>;
++        };
++
++	vbus_pwr: regulator-vbus_pwr {
++		compatible = "regulator-fixed";
++		regulator-name = "VBUS_PWR";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++
++		gpio = <&gpio GPIOH_6 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++	};
++
++	reserved-memory {
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		/* 16 MiB reserved for Hardware ROM Firmware */
++		hwrom_reserved: hwrom@0 {
++			reg = <0x0 0x0 0x0 0x1000000>;
++			no-map;
++		};
++
++		/* Reserved for ARM Trusted Firmware (BL31) */
++		secmon_reserved1: secmon@10000000 {
++			reg = <0x0 0x10000000 0x0 0x200000>;
++			no-map;
++		};
++
++		/* Reserved for ARM Trusted Firmware (BL31) */
++		secmon_reserved2: secmon@5000000 {
++			reg = <0x0 0x05000000 0x0 0x3400000>;
++			no-map;
++		};
++
++		linux,cma {
++			compatible = "shared-dma-pool";
++			reusable;
++			size = <0x0 0xbc00000>;
++			alignment = <0x0 0x400000>;
++			linux,cma-default;
++		};
++
++	};
++
++	cpu_opp_table0: cpu_opp_table0 {
++		compatible = "operating-points-v2";
++		status = "okay";
++		opp-shared;
++
++		opp00 {
++			opp-hz = /bits/ 64 <100000000>;
++			opp-microvolt = <779000>;
++		};
++		opp01 {
++			opp-hz = /bits/ 64 <250000000>;
++			opp-microvolt = <779000>;
++		};
++		opp02 {
++			opp-hz = /bits/ 64 <500000000>;
++			opp-microvolt = <779000>;
++		};
++		opp03 {
++			opp-hz = /bits/ 64 <667000000>;
++			opp-microvolt = <799000>;
++		};
++		opp04 {
++			opp-hz = /bits/ 64 <1000000000>;
++			opp-microvolt = <799000>;
++		};
++		opp05 {
++			opp-hz = /bits/ 64 <1200000000>;
++			opp-microvolt = <809000>;
++		};
++		opp06 {
++			opp-hz = /bits/ 64 <1404000000>;
++			opp-microvolt = <839000>;
++		};
++		opp07 {
++			opp-hz = /bits/ 64 <1500000000>;
++			opp-microvolt = <849000>;
++		};
++		opp08 {
++			opp-hz = /bits/ 64 <1608000000>;
++			opp-microvolt = <879000>;
++		};
++		opp09 {
++			opp-hz = /bits/ 64 <1704000000>;
++			opp-microvolt = <919000>;
++		};
++		opp10 {
++			opp-hz = /bits/ 64 <1800000000>;
++			opp-microvolt = <959000>;
++		};
++		opp11 {
++			opp-hz = /bits/ 64 <1908000000>;
++			opp-microvolt = <989000>;
++		};
++		opp12 {
++			opp-hz = /bits/ 64 <2004000000>;
++			opp-microvolt = <1019000>;
++		};
++	};
++
++	cpufreq-meson {
++		compatible = "amlogic,cpufreq-meson";
++		status = "okay";
++	};
++
++	i2c-led {
++		compatible = "i2c-gpio";
++		status = "disabled";
++		sda-gpios = <&gpio GPIOA_14 GPIO_ACTIVE_HIGH>;
++		i2c-gpio,sda-output-only;
++		scl-gpios = <&gpio GPIOA_15 GPIO_ACTIVE_HIGH>;
++		i2c-gpio,scl-output-only;
++		i2c-gpio,delay-us = <5>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		disp_7seg@24 {
++			compatible = "fudahisi,fd6551";
++			reg = <0x24>, <0x37>, <0x36>, <0x35>, <0x34>, <0x33>;
++			reg-names = "cmd", "grid_0", "grid_1", "grid_2", "grid_3", "symbols";
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			fudahisi,segment-mapping = /bits/ 8 <0 1 2 3 4 5 6>;
++
++			led@0 {
++				reg = <0>;
++				function = LED_FUNCTION_ALARM;
++			};
++
++			led@1 {
++				reg = <1>;
++				function = LED_FUNCTION_USB;
++			};
++
++			led@2 {
++				reg = <2>;
++				function = "pause";
++			};
++
++			led@3 {
++				reg = <3>;
++				function = "play";
++			};
++
++			led@4 {
++				reg = <4>;
++				function = "colon";
++			};
++
++			led@5 {
++				reg = <5>;
++				function = LED_FUNCTION_LAN;
++			};
++
++			led@6 {
++				reg = <6>;
++				function = LED_FUNCTION_WLAN;
++			};
++		};
++	};
++
++	openvfd {
++		compatible = "open,vfd";
++		dev_name = "openvfd";
++		status = "okay";
++	};
++
++	leds {
++		compatible = "pwm-leds";
++		status = "okay";
++
++		led {
++			label = "sys_led";
++			pwms = <&pwm_gh 0 1000000 0>;
++			max-brightness = <255>;
++			default-state = "off";
++		};
++	};
++};
++
++&pwm_gh {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&pwm_g_pins>;
++};
++
++&pwm_ij {
++	status = "okay";
++};
++
++&i2c2 {
++	status = "okay";
++	pinctrl-names="default";
++	pinctrl-0=<&i2c2_pins3>;
++	clock-frequency = <300000>;
++};
++
++&i2c3 {
++	status = "okay";
++	pinctrl-names="default";
++	pinctrl-0=<&i2c3_pins2>;
++	clock-frequency = <300000>; /* default 100k */
++};
++
++&vddcpu0 {
++	status = "okay";
++};
++
++&periphs_pinctrl {
++	tdm_a: tdm_a {
++		mux { /* GPIOX_11, GPIOX_10, GPIOX_8, GPIOX_9 */
++			groups = "tdm_sclk0",
++				"tdm_fs0",
++				"tdm_d3",
++				"tdm_d4";
++			function = "tdm";
++		};
++	};
++
++	tdmin_a: tdmin_a {
++		mux { /* GPIOX_8 */
++			groups = "tdma_din1";
++			function = "tdma_in";
++		};
++	};
++
++	tdmb_mclk: tdmb_mclk {
++		mux {
++			groups = "mclk0_a";
++			function = "mclk0";
++		};
++	};
++	tdmout_b: tdmout_b {
++		mux { /* GPIOA_1, GPIOA_2, GPIOA_3 */
++			groups = "tdmb_sclk",
++				"tdmb_fs",
++				"tdmb_dout0";
++			function = "tdmb_out";
++		};
++	};
++
++	tdmin_b:tdmin_b {
++		mux { /* GPIOA_4 */
++			groups = "tdmb_din1"
++				/*,"tdmb_slv_sclk", "tdmb_slv_fs"*/;
++			function = "tdmb_in";
++		};
++	};
++
++	tdmc_mclk: tdmc_mclk {
++		mux { /* GPIOA_11 */
++			groups = "mclk1_a";
++			function = "mclk1";
++		};
++	};
++
++	tdmout_c:tdmout_c {
++		mux { /* GPIOA_12, GPIOA_13 */
++			groups = "tdmc_sclk_a",
++				"tdmc_fs_a"
++				/*, "tdmc_dout0_a"
++				 *,	"tdmc_dout2"
++				 *, "tdmc_dout3"
++				 */;
++			function = "tdmc_out";
++		};
++	};
++
++	tdmin_c:tdmin_c {
++		mux { /* GPIOA_10 */
++			groups = "tdmc_din0_a";
++			function = "tdmc_in";
++		};
++	};
++
++	spdifin: spdifin {
++		mux {/* GPIOH_5 */
++			groups = "spdif_in_h";
++			function = "spdif_in";
++		};
++	};
++
++	pdmin: pdmin {
++		mux { /* GPIOC_0, GPIOC_4 */
++			groups = "pdm_din0_c",
++				"pdm_dclk_c";
++			function = "pdm";
++		};
++	};
++
++	spdifout: spdifout {
++		mux { /* GPIOD_10 */
++			groups = "spdif_out_d";
++			function = "spdif_out";
++		};
++	};
++
++	spdifout_a_mute: spdifout_a_mute {
++		mux { /* GPIOD_10 */
++			groups = "GPIOD_10";
++			function = "gpio_periphs";
++			output-low;
++		};
++	};
++
++	dvb_s_ts0_pins: dvb_s_ts0_pins {
++		tsin_a {
++			groups = "tsin_a_sop_d",
++				"tsin_a_valid_d",
++				"tsin_a_clk_d",
++				"tsin_a_din0_d";
++			function = "tsin_a";
++		};
++	};
++
++	dvb_s_ts1_pins: dvb_s_ts1_pins {
++		tsin_b {
++			groups = "tsin_b_sop",
++				"tsin_b_valid",
++				"tsin_b_clk",
++				"tsin_b_din0";
++			function = "tsin_b";
++		};
++	};
++
++	dvb_s_ts2_pins: dvb_s_ts2_pins {
++		tsin_c {
++			groups = "tsin_c_sop_z",
++				"tsin_c_valid_z",
++				"tsin_c_clk_z",
++				"tsin_c_din0_z";
++			function = "tsin_c";
++		};
++	};
++
++	dvb_s_ts3_pins: dvb_s_ts3_pins {
++		tsin_d {
++			groups = "tsin_d_sop_z",
++				"tsin_d_valid_z",
++				"tsin_d_clk_z",
++				"tsin_d_din0_z";
++			function = "tsin_d";
++		};
++	};
++}; /* end of periphs_pinctrl */
++
++&usb {
++	status = "okay";
++};
++
++/* SDIO */
++&sd_emmc_a {
++	status = "okay";
++	pinctrl-0 = <&sdio_pins>;
++	pinctrl-1 = <&sdio_clk_gate_pins>;
++	pinctrl-names = "default", "clk-gate";
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	bus-width = <4>;
++	cap-sd-highspeed;
++	sd-uhs-sdr50;
++	sd-uhs-sdr104;
++	max-frequency = <200000000>;
++
++	non-removable;
++	disable-wp;
++	no-sd;
++	no-mmc;
++
++	mmc-pwrseq = <&sdio_pwrseq>;
++	vmmc-supply = <&vdd_3v3>;
++	vqmmc-supply = <&vdd_1v8>;
++};
++
++/* SD card */
++&sd_emmc_b {
++	status = "okay";
++	pinctrl-0 = <&sdcard_pins>;
++	pinctrl-1 = <&sdcard_clk_gate_pins>;
++	pinctrl-names = "sd_default", "clk-gate";
++
++	bus-width = <4>;
++	cap-sd-highspeed;
++	max-frequency = <200000000>;
++	disable-wp;
++
++	cd-gpios = <&gpio GPIOC_6 GPIO_ACTIVE_HIGH>;
++	cd-inverted;
++	vmmc-supply = <&vdd_3v3>;
++	vqmmc-supply = <&vdd_1v8>;
++
++	/*
++	 * The vendor u-boot leaves the SD clock input (CLKID_SD_EMMC_B_CLK)
++	 * at ~997MHz when it boots from the SD slot. The MMC host's 7-bit
++	 * divider can then not reach the 400kHz init clock and probe fails
++	 * with -EINVAL. Pin this input to 24MHz so SD boot works no matter
++	 * which medium u-boot used.
++	 */
++	assigned-clocks = <&clkc CLKID_SD_EMMC_B_CLK>;
++	assigned-clock-rates = <24000000>;
++};
++
++&sd_emmc_c {
++	status = "okay";
++	pinctrl-0 = <&emmc_pins>, <&emmc_ds_pins>;
++	pinctrl-1 = <&emmc_clk_gate_pins>;
++	pinctrl-names = "default", "clk-gate";
++
++	bus-width = <8>;
++	cap-mmc-highspeed;
++	mmc-ddr-1_8v;
++	mmc-hs200-1_8v;
++	mmc-hs400-1_8v;
++	max-frequency = <200000000>;
++	non-removable;
++	disable-wp;
++
++	mmc-pwrseq = <&emmc_pwrseq>;
++	vmmc-supply = <&vdd_3v3>;
++	vqmmc-supply = <&vdd_1v8>;
++};
++
++&saradc {
++	status = "okay";
++};
++
++&ext_mdio {
++	ext_ephy: ethernet-phy@0 {
++		reg = <0>;
++		max-speed = <1000>;
++	};
++};
++
++&ethmac {
++	status = "okay";
++	phy-handle = <&ext_ephy>;
++	phy-mode = "rgmii-txid";
++	rx-internal-delay-ps = <1400>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&eth_pins>, <&eth_rgmii_pins>;
++};
++
++&spicc0 {
++	status = "disabled";
++	pinctrl-names = "default";
++	pinctrl-0 = <&spicc0_pins_x>;
++	cs-gpios = <&gpio GPIOX_10 0>;
++};
++
++&spicc1 {
++	status = "disabled";
++	pinctrl-names = "default";
++	pinctrl-0 = <&spicc1_pins_h>;
++	cs-gpios = <&gpio GPIOH_6 0>;
++};
++
++&pwm_ef {
++	pinctrl-0 = <&pwm_e_pins>;
++	pinctrl-names = "default";
++	status = "okay";
++};
++
++&uart_E {
++	status = "okay";
++	uart-has-rtscts;
++
++	bluetooth {
++		compatible = "brcm,bcm4335a0";
++		shutdown-gpios = <&gpio GPIOX_17 GPIO_ACTIVE_HIGH>;
++		max-speed = <2000000>;
++		clocks = <&wifi32k>;
++		clock-names = "lpo";
++		vbat-supply = <&vdd_3v3>;
++		vddio-supply = <&vdd_1v8>;
++	};
++};
++
++&hdmi_tx_tmds_port {
++	hdmi_tx_tmds_out: endpoint {
++		remote-endpoint = <&hdmi_connector_in>;
++	};
++};
++
++&hdmi_tx {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&hdmitx_hpd>, <&hdmitx_ddc>;
++};
+diff --git a/arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-hk1-rbox-x4.dts b/arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-hk1-rbox-x4.dts
+new file mode 100644
+index 0000000..05fe6f6
+--- /dev/null
++++ b/arch/arm64/boot/dts/amlogic/meson-sc2-s905x4-hk1-rbox-x4.dts
+@@ -0,0 +1,590 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Copyright (c) 2019 Amlogic, Inc. All rights reserved.
++*
++* sibondt
++*/
++
++/dts-v1/;
++
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/leds/common.h>
++#include "meson-sc2.dtsi"
++
++/ {
++	model = "HK1 RBOX X4";
++	compatible = "amlogic,sc2";
++	interrupt-parent = <&gic>;
++	#address-cells = <2>;
++	#size-cells = <2>;
++
++	aliases {
++		serial0 = &uart_B;
++		serial1 = &uart_E;
++		serial2 = &uart_C;
++		serial3 = &uart_D;
++		serial4 = &uart_A;
++		i2c0 = &i2c0;
++		i2c1 = &i2c1;
++		i2c2 = &i2c2;
++		i2c3 = &i2c3;
++		i2c4 = &i2c4;
++		spi1 = &spicc0;
++		spi2 = &spicc1;
++		mmc0 = &sd_emmc_a;	/* SDIO WiFi (BCM4339) */
++		mmc1 = &sd_emmc_b;	/* SD card */
++		mmc2 = &sd_emmc_c;	/* eMMC */
++	};
++
++	memory@0 {
++		device_type = "memory";
++		reg = <0x0 0x0 0x0 0xf0800000>;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++	};
++
++	hdmi-connector {
++		compatible = "hdmi-connector";
++		type = "a";
++
++		port {
++			hdmi_connector_in: endpoint {
++				remote-endpoint = <&hdmi_tx_tmds_out>;
++			};
++		};
++	};
++
++	emmc_pwrseq: emmc-pwrseq {
++		compatible = "mmc-pwrseq-emmc";
++		reset-gpios = <&gpio GPIOB_12 GPIO_ACTIVE_LOW>;
++	};
++
++	wifi32k: wifi32k {
++		compatible = "pwm-clock";
++		#clock-cells = <0>;
++		clock-frequency = <32768>;
++		pwms = <&pwm_ef 0 30518 0>; /* PWM_E at 32.768KHz */
++	};
++
++	sdio_pwrseq: sdio-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <&gpio GPIOX_6 GPIO_ACTIVE_LOW>;
++		clocks = <&wifi32k>;
++		clock-names = "ext_clock";
++	};
++
++	vdd_3v3: regulator-vdd_3v3 {
++                compatible = "regulator-fixed";
++                regulator-name = "VDD_3V3";
++                regulator-min-microvolt = <3300000>;
++                regulator-max-microvolt = <3300000>;
++        };
++
++	vdd_1v8: regulator-vdd_1v8 {
++                compatible = "regulator-fixed";
++                regulator-name = "VDD_1V8";
++                regulator-min-microvolt = <1800000>;
++                regulator-max-microvolt = <1800000>;
++        };
++
++	vbus_pwr: regulator-vbus_pwr {
++		compatible = "regulator-fixed";
++		regulator-name = "VBUS_PWR";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++
++		gpio = <&gpio GPIOH_6 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++	};
++
++	reserved-memory {
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		/* 16 MiB reserved for Hardware ROM Firmware */
++		hwrom_reserved: hwrom@0 {
++			reg = <0x0 0x0 0x0 0x1000000>;
++			no-map;
++		};
++
++		/* Reserved for ARM Trusted Firmware (BL31) */
++		secmon_reserved1: secmon@10000000 {
++			reg = <0x0 0x10000000 0x0 0x200000>;
++			no-map;
++		};
++
++		/* Reserved for ARM Trusted Firmware (BL31) */
++		secmon_reserved2: secmon@5000000 {
++			reg = <0x0 0x05000000 0x0 0x3400000>;
++			no-map;
++		};
++
++		linux,cma {
++			compatible = "shared-dma-pool";
++			reusable;
++			size = <0x0 0xbc00000>;
++			alignment = <0x0 0x400000>;
++			linux,cma-default;
++		};
++
++	};
++
++	cpu_opp_table0: cpu_opp_table0 {
++		compatible = "operating-points-v2";
++		status = "okay";
++		opp-shared;
++
++		opp00 {
++			opp-hz = /bits/ 64 <100000000>;
++			opp-microvolt = <779000>;
++		};
++		opp01 {
++			opp-hz = /bits/ 64 <250000000>;
++			opp-microvolt = <779000>;
++		};
++		opp02 {
++			opp-hz = /bits/ 64 <500000000>;
++			opp-microvolt = <779000>;
++		};
++		opp03 {
++			opp-hz = /bits/ 64 <667000000>;
++			opp-microvolt = <799000>;
++		};
++		opp04 {
++			opp-hz = /bits/ 64 <1000000000>;
++			opp-microvolt = <799000>;
++		};
++		opp05 {
++			opp-hz = /bits/ 64 <1200000000>;
++			opp-microvolt = <809000>;
++		};
++		opp06 {
++			opp-hz = /bits/ 64 <1404000000>;
++			opp-microvolt = <839000>;
++		};
++		opp07 {
++			opp-hz = /bits/ 64 <1500000000>;
++			opp-microvolt = <849000>;
++		};
++		opp08 {
++			opp-hz = /bits/ 64 <1608000000>;
++			opp-microvolt = <879000>;
++		};
++		opp09 {
++			opp-hz = /bits/ 64 <1704000000>;
++			opp-microvolt = <919000>;
++		};
++		opp10 {
++			opp-hz = /bits/ 64 <1800000000>;
++			opp-microvolt = <959000>;
++		};
++		opp11 {
++			opp-hz = /bits/ 64 <1908000000>;
++			opp-microvolt = <989000>;
++		};
++		opp12 {
++			opp-hz = /bits/ 64 <2004000000>;
++			opp-microvolt = <1019000>;
++		};
++	};
++
++	cpufreq-meson {
++		compatible = "amlogic,cpufreq-meson";
++		status = "okay";
++	};
++
++	i2c-led {
++		compatible = "i2c-gpio";
++		status = "disabled";
++		sda-gpios = <&gpio GPIOA_14 GPIO_ACTIVE_HIGH>;
++		i2c-gpio,sda-output-only;
++		scl-gpios = <&gpio GPIOA_15 GPIO_ACTIVE_HIGH>;
++		i2c-gpio,scl-output-only;
++		i2c-gpio,delay-us = <5>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		disp_7seg@24 {
++			compatible = "fudahisi,fd6551";
++			reg = <0x24>, <0x37>, <0x36>, <0x35>, <0x34>, <0x33>;
++			reg-names = "cmd", "grid_0", "grid_1", "grid_2", "grid_3", "symbols";
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			fudahisi,segment-mapping = /bits/ 8 <0 1 2 3 4 5 6>;
++
++			led@0 {
++				reg = <0>;
++				function = LED_FUNCTION_ALARM;
++			};
++
++			led@1 {
++				reg = <1>;
++				function = LED_FUNCTION_USB;
++			};
++
++			led@2 {
++				reg = <2>;
++				function = "pause";
++			};
++
++			led@3 {
++				reg = <3>;
++				function = "play";
++			};
++
++			led@4 {
++				reg = <4>;
++				function = "colon";
++			};
++
++			led@5 {
++				reg = <5>;
++				function = LED_FUNCTION_LAN;
++			};
++
++			led@6 {
++				reg = <6>;
++				function = LED_FUNCTION_WLAN;
++			};
++		};
++	};
++
++	openvfd {
++		compatible = "open,vfd";
++		dev_name = "openvfd";
++		status = "okay";
++	};
++
++	leds {
++		compatible = "pwm-leds";
++		status = "okay";
++
++		led {
++			label = "sys_led";
++			pwms = <&pwm_gh 0 1000000 0>;
++			max-brightness = <255>;
++			default-state = "off";
++		};
++	};
++};
++
++&pwm_gh {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&pwm_g_pins>;
++};
++
++&pwm_ij {
++	status = "okay";
++};
++
++&i2c2 {
++	status = "okay";
++	pinctrl-names="default";
++	pinctrl-0=<&i2c2_pins3>;
++	clock-frequency = <300000>;
++};
++
++&i2c3 {
++	status = "okay";
++	pinctrl-names="default";
++	pinctrl-0=<&i2c3_pins2>;
++	clock-frequency = <300000>; /* default 100k */
++};
++
++&vddcpu0 {
++	status = "okay";
++};
++
++&periphs_pinctrl {
++	tdm_a: tdm_a {
++		mux { /* GPIOX_11, GPIOX_10, GPIOX_8, GPIOX_9 */
++			groups = "tdm_sclk0",
++				"tdm_fs0",
++				"tdm_d3",
++				"tdm_d4";
++			function = "tdm";
++		};
++	};
++
++	tdmin_a: tdmin_a {
++		mux { /* GPIOX_8 */
++			groups = "tdma_din1";
++			function = "tdma_in";
++		};
++	};
++
++	tdmb_mclk: tdmb_mclk {
++		mux {
++			groups = "mclk0_a";
++			function = "mclk0";
++		};
++	};
++	tdmout_b: tdmout_b {
++		mux { /* GPIOA_1, GPIOA_2, GPIOA_3 */
++			groups = "tdmb_sclk",
++				"tdmb_fs",
++				"tdmb_dout0";
++			function = "tdmb_out";
++		};
++	};
++
++	tdmin_b:tdmin_b {
++		mux { /* GPIOA_4 */
++			groups = "tdmb_din1"
++				/*,"tdmb_slv_sclk", "tdmb_slv_fs"*/;
++			function = "tdmb_in";
++		};
++	};
++
++	tdmc_mclk: tdmc_mclk {
++		mux { /* GPIOA_11 */
++			groups = "mclk1_a";
++			function = "mclk1";
++		};
++	};
++
++	tdmout_c:tdmout_c {
++		mux { /* GPIOA_12, GPIOA_13 */
++			groups = "tdmc_sclk_a",
++				"tdmc_fs_a"
++				/*, "tdmc_dout0_a"
++				 *,	"tdmc_dout2"
++				 *, "tdmc_dout3"
++				 */;
++			function = "tdmc_out";
++		};
++	};
++
++	tdmin_c:tdmin_c {
++		mux { /* GPIOA_10 */
++			groups = "tdmc_din0_a";
++			function = "tdmc_in";
++		};
++	};
++
++	spdifin: spdifin {
++		mux {/* GPIOH_5 */
++			groups = "spdif_in_h";
++			function = "spdif_in";
++		};
++	};
++
++	pdmin: pdmin {
++		mux { /* GPIOC_0, GPIOC_4 */
++			groups = "pdm_din0_c",
++				"pdm_dclk_c";
++			function = "pdm";
++		};
++	};
++
++	spdifout: spdifout {
++		mux { /* GPIOD_10 */
++			groups = "spdif_out_d";
++			function = "spdif_out";
++		};
++	};
++
++	spdifout_a_mute: spdifout_a_mute {
++		mux { /* GPIOD_10 */
++			groups = "GPIOD_10";
++			function = "gpio_periphs";
++			output-low;
++		};
++	};
++
++	dvb_s_ts0_pins: dvb_s_ts0_pins {
++		tsin_a {
++			groups = "tsin_a_sop_d",
++				"tsin_a_valid_d",
++				"tsin_a_clk_d",
++				"tsin_a_din0_d";
++			function = "tsin_a";
++		};
++	};
++
++	dvb_s_ts1_pins: dvb_s_ts1_pins {
++		tsin_b {
++			groups = "tsin_b_sop",
++				"tsin_b_valid",
++				"tsin_b_clk",
++				"tsin_b_din0";
++			function = "tsin_b";
++		};
++	};
++
++	dvb_s_ts2_pins: dvb_s_ts2_pins {
++		tsin_c {
++			groups = "tsin_c_sop_z",
++				"tsin_c_valid_z",
++				"tsin_c_clk_z",
++				"tsin_c_din0_z";
++			function = "tsin_c";
++		};
++	};
++
++	dvb_s_ts3_pins: dvb_s_ts3_pins {
++		tsin_d {
++			groups = "tsin_d_sop_z",
++				"tsin_d_valid_z",
++				"tsin_d_clk_z",
++				"tsin_d_din0_z";
++			function = "tsin_d";
++		};
++	};
++}; /* end of periphs_pinctrl */
++
++&usb {
++	status = "okay";
++};
++
++/* SDIO */
++&sd_emmc_a {
++	status = "okay";
++	pinctrl-0 = <&sdio_pins>;
++	pinctrl-1 = <&sdio_clk_gate_pins>;
++	pinctrl-names = "default", "clk-gate";
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	bus-width = <4>;
++	cap-sd-highspeed;
++	sd-uhs-sdr50;
++	sd-uhs-sdr104;
++	max-frequency = <200000000>;
++
++	non-removable;
++	disable-wp;
++	no-sd;
++	no-mmc;
++
++	mmc-pwrseq = <&sdio_pwrseq>;
++	vmmc-supply = <&vdd_3v3>;
++	vqmmc-supply = <&vdd_1v8>;
++};
++
++/* SD card */
++&sd_emmc_b {
++	status = "okay";
++	pinctrl-0 = <&sdcard_pins>;
++	pinctrl-1 = <&sdcard_clk_gate_pins>;
++	pinctrl-names = "sd_default", "clk-gate";
++
++	bus-width = <4>;
++	cap-sd-highspeed;
++	max-frequency = <200000000>;
++	disable-wp;
++
++	cd-gpios = <&gpio GPIOC_6 GPIO_ACTIVE_HIGH>;
++	cd-inverted;
++	vmmc-supply = <&vdd_3v3>;
++	vqmmc-supply = <&vdd_1v8>;
++
++	/*
++	 * The vendor u-boot leaves the SD clock input (CLKID_SD_EMMC_B_CLK)
++	 * at ~997MHz when it boots from the SD slot. The MMC host's 7-bit
++	 * divider can then not reach the 400kHz init clock and probe fails
++	 * with -EINVAL. Pin this input to 24MHz so SD boot works no matter
++	 * which medium u-boot used.
++	 */
++	assigned-clocks = <&clkc CLKID_SD_EMMC_B_CLK>;
++	assigned-clock-rates = <24000000>;
++};
++
++&sd_emmc_c {
++	status = "okay";
++	pinctrl-0 = <&emmc_pins>, <&emmc_ds_pins>;
++	pinctrl-1 = <&emmc_clk_gate_pins>;
++	pinctrl-names = "default", "clk-gate";
++
++	bus-width = <8>;
++	cap-mmc-highspeed;
++	mmc-ddr-1_8v;
++	mmc-hs200-1_8v;
++	mmc-hs400-1_8v;
++	max-frequency = <200000000>;
++	non-removable;
++	disable-wp;
++
++	mmc-pwrseq = <&emmc_pwrseq>;
++	vmmc-supply = <&vdd_3v3>;
++	vqmmc-supply = <&vdd_1v8>;
++};
++
++&saradc {
++	status = "okay";
++};
++
++&ext_mdio {
++	ext_ephy: ethernet-phy@0 {
++		reg = <0>;
++		max-speed = <1000>;
++	};
++};
++
++&ethmac {
++	status = "okay";
++	phy-handle = <&ext_ephy>;
++	phy-mode = "rgmii-txid";
++	rx-internal-delay-ps = <1400>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&eth_pins>, <&eth_rgmii_pins>;
++};
++
++&spicc0 {
++	status = "disabled";
++	pinctrl-names = "default";
++	pinctrl-0 = <&spicc0_pins_x>;
++	cs-gpios = <&gpio GPIOX_10 0>;
++};
++
++&spicc1 {
++	status = "disabled";
++	pinctrl-names = "default";
++	pinctrl-0 = <&spicc1_pins_h>;
++	cs-gpios = <&gpio GPIOH_6 0>;
++};
++
++&pwm_ef {
++	pinctrl-0 = <&pwm_e_pins>;
++	pinctrl-names = "default";
++	status = "okay";
++};
++
++&uart_E {
++	status = "okay";
++	uart-has-rtscts;
++
++	bluetooth {
++		compatible = "brcm,bcm4335a0";
++		shutdown-gpios = <&gpio GPIOX_17 GPIO_ACTIVE_HIGH>;
++		max-speed = <2000000>;
++		clocks = <&wifi32k>;
++		clock-names = "lpo";
++		vbat-supply = <&vdd_3v3>;
++		vddio-supply = <&vdd_1v8>;
++	};
++};
++
++&hdmi_tx_tmds_port {
++	hdmi_tx_tmds_out: endpoint {
++		remote-endpoint = <&hdmi_connector_in>;
++	};
++};
++
++&hdmi_tx {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&hdmitx_hpd>, <&hdmitx_ddc>;
++};
++
++&ir {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&remote_pins>;
++	linux,rc-map-name = "rc-hk1-rbox-x4";
++};
+diff --git a/arch/arm64/boot/dts/amlogic/meson-sc2.dtsi b/arch/arm64/boot/dts/amlogic/meson-sc2.dtsi
+new file mode 100644
+index 0000000..04f724e
+--- /dev/null
++++ b/arch/arm64/boot/dts/amlogic/meson-sc2.dtsi
+@@ -0,0 +1,1645 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Copyright (c) 2019 Amlogic, Inc. All rights reserved.
++ */
++
++#include <dt-bindings/phy/phy.h>
++#include <dt-bindings/clock/axg-audio-clkc.h>
++#include <dt-bindings/clock/amlogic,sc2-clkc.h>
++#include <dt-bindings/clock/g12a-aoclkc.h>
++#include <dt-bindings/interrupt-controller/irq.h>
++#include <dt-bindings/interrupt-controller/arm-gic.h>
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/gpio/meson-sc2-gpio.h>
++#include <dt-bindings/reset/amlogic,meson-sc2-reset.h>
++#include <dt-bindings/pwm/pwm.h>
++#include <dt-bindings/pwm/meson.h>
++#include <dt-bindings/input/input.h>
++// #include <dt-bindings/mailbox/amlogic,mbox.h>
++#include "mesong12a-bifrost.dtsi"
++
++/ {
++	cpus:cpus {
++		#address-cells = <2>;
++		#size-cells = <0>;
++
++		CPU0:cpu@0 {
++			device_type = "cpu";
++			compatible = "arm,cortex-a55";
++			reg = <0x0 0x0>;
++			enable-method = "psci";
++			next-level-cache = <&l2>;
++			dynamic-power-coefficient = <230>;
++			#cooling-cells = <2>;
++			clocks = <&clkc CLKID_CPU_CLK>,
++				<&clkc CLKID_CPU_CLK_DYN>,
++				<&clkc CLKID_SYS_PLL>,
++				<&clkc CLKID_DSU_CLK>,
++				<&clkc CLKID_DSU_CLK_FINAL>;
++			clock-names = "core_clk",
++				"low_freq_clk_parent",
++				"high_freq_clk_parent",
++				"dsu_clk",
++				"dsu_pre_parent";
++			operating-points-v2 = <&cpu_opp_table0>;
++			cpu-supply = <&vddcpu0>;
++			voltage-tolerance = <0>;
++			clock-latency = <50000>;
++		};
++
++		CPU1:cpu@1 {
++			device_type = "cpu";
++			compatible = "arm,cortex-a55";
++			reg = <0x0 0x1>;
++			enable-method = "psci";
++			next-level-cache = <&l2>;
++			dynamic-power-coefficient = <230>;
++			#cooling-cells = <2>;
++			clocks = <&clkc CLKID_CPU_CLK>,
++				<&clkc CLKID_CPU_CLK_DYN>,
++				<&clkc CLKID_SYS_PLL>,
++				<&clkc CLKID_DSU_CLK>,
++				<&clkc CLKID_DSU_CLK_FINAL>;
++			clock-names = "core_clk",
++				"low_freq_clk_parent",
++				"high_freq_clk_parent",
++				"dsu_clk",
++				"dsu_pre_parent";
++			operating-points-v2 = <&cpu_opp_table0>;
++			cpu-supply = <&vddcpu0>;
++			voltage-tolerance = <0>;
++			clock-latency = <50000>;
++		};
++
++		CPU2:cpu@2 {
++			device_type = "cpu";
++			compatible = "arm,cortex-a55";
++			reg = <0x0 0x2>;
++			enable-method = "psci";
++			next-level-cache = <&l2>;
++			dynamic-power-coefficient = <230>;
++			#cooling-cells = <2>;
++			clocks = <&clkc CLKID_CPU_CLK>,
++				<&clkc CLKID_CPU_CLK_DYN>,
++				<&clkc CLKID_SYS_PLL>,
++				<&clkc CLKID_DSU_CLK>,
++				<&clkc CLKID_DSU_CLK_FINAL>;
++			clock-names = "core_clk",
++				"low_freq_clk_parent",
++				"high_freq_clk_parent",
++				"dsu_clk",
++				"dsu_pre_parent";
++			operating-points-v2 = <&cpu_opp_table0>;
++			cpu-supply = <&vddcpu0>;
++			voltage-tolerance = <0>;
++			clock-latency = <50000>;
++		};
++
++		CPU3:cpu@3 {
++			device_type = "cpu";
++			compatible = "arm,cortex-a55";
++			reg = <0x0 0x3>;
++			enable-method = "psci";
++			next-level-cache = <&l2>;
++			dynamic-power-coefficient = <230>;
++			#cooling-cells = <2>;
++			clocks = <&clkc CLKID_CPU_CLK>,
++				<&clkc CLKID_CPU_CLK_DYN>,
++				<&clkc CLKID_SYS_PLL>,
++				<&clkc CLKID_DSU_CLK>,
++				<&clkc CLKID_DSU_CLK_FINAL>;
++			clock-names = "core_clk",
++				"low_freq_clk_parent",
++				"high_freq_clk_parent",
++				"dsu_clk",
++				"dsu_pre_parent";
++			operating-points-v2 = <&cpu_opp_table0>;
++			cpu-supply = <&vddcpu0>;
++			voltage-tolerance = <0>;
++			clock-latency = <50000>;
++		};
++
++		l2: l2-cache0 {
++			compatible = "cache";
++		};
++	};
++
++	timer {
++		compatible = "arm,armv8-timer";
++		interrupts = <GIC_PPI 13 (GIC_CPU_MASK_RAW(0xff) | IRQ_TYPE_LEVEL_LOW)>,
++			     <GIC_PPI 14 (GIC_CPU_MASK_RAW(0xff) | IRQ_TYPE_LEVEL_LOW)>,
++			     <GIC_PPI 11 (GIC_CPU_MASK_RAW(0xff) | IRQ_TYPE_LEVEL_LOW)>,
++			     <GIC_PPI 10 (GIC_CPU_MASK_RAW(0xff) | IRQ_TYPE_LEVEL_LOW)>;
++	};
++
++	arm_pmu {
++		compatible = "arm,armv8-pmuv3";
++		private-interrupts;
++		/* clusterb-enabled; */
++		interrupts = <GIC_SPI 235 IRQ_TYPE_LEVEL_HIGH>,
++				<GIC_SPI 236 IRQ_TYPE_LEVEL_HIGH>,
++				<GIC_SPI 237 IRQ_TYPE_LEVEL_HIGH>,
++				<GIC_SPI 238 IRQ_TYPE_LEVEL_HIGH>;
++
++		reg = <0x0 0xff634680 0x0 0x4>;
++		cpumasks = <0xf>;
++		/* default 10ms */
++		relax-timer-ns = <10000000>;
++		/* default 10000us */
++		max-wait-cnt = <10000>;
++	};
++
++	gic: interrupt-controller@ffc01000 {
++		compatible = "arm,gic-400";
++		#interrupt-cells = <3>;
++		#address-cells = <0>;
++		interrupt-controller;
++		reg = <0x0 0xfff01000 0 0x1000>,
++		      <0x0 0xfff02000 0 0x2000>,
++		      <0x0 0xfff04000 0 0x2000>,
++		      <0x0 0xfff06000 0 0x2000>;
++		interrupts = <GIC_PPI 9 (GIC_CPU_MASK_SIMPLE(8) | IRQ_TYPE_LEVEL_HIGH)>;
++	};
++
++	psci {
++		compatible = "arm,psci-0.2";
++		method = "smc";
++	};
++
++	xtal: xtal-clk {
++		compatible = "fixed-clock";
++		clock-frequency = <24000000>;
++		clock-output-names = "xtal";
++		#clock-cells = <0>;
++	};
++
++	vrtc: rtc@fe010288 {
++		compatible = "amlogic,meson-vrtc";
++		reg = <0x0 0xfe010288 0x0 0x4>;
++		status = "okay";
++	};
++
++	vddcpu0: pwm_j-regulator {
++		compatible = "pwm-regulator";
++		pwms = <&pwm_ij MESON_PWM_1 1500 0>;
++		regulator-name = "vddcpu0";
++		regulator-min-microvolt = <689000>;
++		regulator-max-microvolt = <1049000>;
++		regulator-always-on;
++		max-duty-cycle = <1500>;
++		/* Voltage Duty-Cycle */
++		voltage-table = <1049000 0>,
++				<1039000 3>,
++				<1029000 6>,
++				<1019000 9>,
++				<1009000 12>,
++				<999000 14>,
++				<989000 17>,
++				<979000 20>,
++				<969000 23>,
++				<959000 26>,
++				<949000 29>,
++				<939000 31>,
++				<929000 34>,
++				<919000 37>,
++				<909000 40>,
++				<899000 43>,
++				<889000 45>,
++				<879000 48>,
++				<869000 51>,
++				<859000 54>,
++				<849000 56>,
++				<839000 59>,
++				<829000 62>,
++				<819000 65>,
++				<809000 68>,
++				<799000 70>,
++				<789000 73>,
++				<779000 76>,
++				<769000 79>,
++				<759000 81>,
++				<749000 84>,
++				<739000 87>,
++				<729000 89>,
++				<719000 92>,
++				<709000 95>,
++				<699000 98>,
++				<689000 100>;
++		status = "disabled";
++	};
++
++	saradc: saradc@fe026000 {
++		compatible = "amlogic,meson-g12a-saradc",
++			   "amlogic,meson-saradc";
++		status = "disabled";
++		#io-channel-cells = <1>;
++		clocks = <&xtal>,
++		    <&clkc CLKID_SAR_ADC>,
++		    <&clkc CLKID_SARADC_GATE>,
++		    <&clkc CLKID_SARADC_MUX>;
++		clock-names = "clkin", "core",
++		    "adc_clk", "adc_sel";
++		interrupts = <GIC_SPI 181 IRQ_TYPE_EDGE_RISING>;
++		reg = <0x00 0xfe026000 0x00 0x48>;
++	};
++
++	soc {
++		compatible = "simple-bus";
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		vpu: vpu@ff000000 {
++			compatible = "amlogic,meson-s4-vpu";
++			reg = <0x0 0xff000000 0x0 0x40000>,
++			      <0x0 0xfe008000 0x0 0x2000>,
++			      <0x0 0xfe000000 0x0 0x2000>,
++			      <0x0 0xfe00c000 0x0 0x800>,
++			      <0x0 0xfe010000 0x0 0x100>;
++			reg-names = "vpu", "hhi", "clkctrl", "pwrctrl", "sysctrl";
++			interrupts = <GIC_SPI 197 IRQ_TYPE_EDGE_RISING>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++			amlogic,canvas = <&canvas>;
++
++			clocks = <&clkc CLKID_VPU>,
++				 <&clkc CLKID_VAPB>;
++			clock-names = "vpu", "vapb";
++
++			assigned-clocks = <&clkc CLKID_VPU_0_MUX>,
++					  <&clkc CLKID_VPU_0>,
++					  <&clkc CLKID_VPU>,
++					  <&clkc CLKID_VAPB_0_MUX>,
++					  <&clkc CLKID_VAPB_0>,
++					  <&clkc CLKID_VAPB>;
++			assigned-clock-parents = <&clkc CLKID_FCLK_DIV3>,
++						 <0>,
++						 <&clkc CLKID_VPU_0>,
++						 <&clkc CLKID_FCLK_DIV4>,
++						 <0>,
++						 <&clkc CLKID_VAPB_0>;
++			assigned-clock-rates = <0>,
++					       <666666666>,
++					       <0>,
++					       <0>,
++					       <250000000>,
++					       <0>;
++
++			/* HDMI-TX output port */
++			hdmi_tx_port: port@1 {
++				reg = <1>;
++
++				hdmi_tx_out: endpoint {
++					remote-endpoint = <&hdmi_tx_in>;
++				};
++			};
++		};
++
++		apb4: apb4@fe000000 {
++			compatible = "simple-bus";
++			reg = <0x0 0xfe000000 0x0 0x480000>;
++			#address-cells = <2>;
++			#size-cells = <2>;
++			ranges = <0x0 0x0 0x0 0xfe000000 0x0 0x480000>;
++
++			clkc: clock-controller {
++				compatible = "amlogic,sc2-clkc";
++				#clock-cells = <1>;
++				reg = <0x0 0x0 0x0 0x49c>,
++				      <0x0 0x8000 0x0 0x2e8>,
++				      <0x0 0xe140 0x0 0x24>;
++				reg-names = "basic", "pll",
++					    "cpu_clk";
++				clocks = <&xtal>;
++				clock-names = "xtal";
++				status = "okay";
++			};
++
++			dmc: bus@36000 {
++				compatible = "simple-bus";
++				#address-cells = <2>;
++				#size-cells = <2>;
++				ranges = <0x0 0x0 0x0 0x36000 0x0 0x2000>;
++
++				canvas: video-lut@48 {
++					compatible = "amlogic,canvas";
++					reg = <0x0 0x48 0x0 0x14>;
++				};
++			};
++
++			hdmi_tx: hdmi-tx@300000 {
++				compatible = "amlogic,meson-s4-dw-hdmi";
++				reg = <0x0 0x300000 0x0 0x10000>;
++				interrupts = <GIC_SPI 204 IRQ_TYPE_EDGE_RISING>;
++				resets = <&reset RESET_HDMITX_APB>,
++					 <&reset RESET_HDMITXPHY>,
++					 <&reset RESET_HDMI_TX>;
++				reset-names = "hdmitx_apb", "hdmitx", "hdmitx_phy";
++				clocks = <&clkc CLKID_HDMI>,
++					 <&clkc CLKID_HDMITX_APB>,
++					 <&clkc CLKID_VPU_INTR>;
++				clock-names = "isfr", "iahb", "venci";
++				#address-cells = <1>;
++				#size-cells = <0>;
++				#sound-dai-cells = <0>;
++				status = "disabled";
++
++				/* VPU VENC Input */
++				hdmi_tx_venc_port: port@0 {
++					reg = <0>;
++
++					hdmi_tx_in: endpoint {
++						remote-endpoint = <&hdmi_tx_out>;
++					};
++				};
++
++				/* TMDS Output */
++				hdmi_tx_tmds_port: port@1 {
++					reg = <1>;
++				};
++			};
++
++			periphs_pinctrl: pinctrl@4000 {
++				compatible = "amlogic,meson-sc2-periphs-pinctrl";
++				#address-cells = <2>;
++				#size-cells = <2>;
++				ranges;
++
++				gpio: bank@4000 {
++					reg = <0x0 0x4000 0x0 0x004c>,
++					      <0x0 0x40c0 0x0 0x0220>;
++					reg-names = "mux", "gpio";
++					gpio-controller;
++					#gpio-cells = <2>;
++					gpio-ranges = <&periphs_pinctrl 0 0 87>;
++				};
++			};
++
++			gpio_intc: interrupt-controller@4080 {
++				compatible = "amlogic,meson-sc2-gpio-intc",
++					     "amlogic,meson-gpio-intc";
++				reg = <0x0 0x4080 0x0 0x20>;
++				interrupt-controller;
++				#interrupt-cells = <2>;
++				amlogic,channel-interrupts =
++					<10 11 12 13 14 15 16 17 18 19 20 21>;
++			};
++
++			spicc0: spi@50000 {
++				compatible = "amlogic,meson-g12a-spicc";
++				reg = <0x0 0x50000 0x0 0x44>;
++				interrupts = <GIC_SPI 183 IRQ_TYPE_LEVEL_HIGH>;
++				clocks = <&clkc CLKID_SPICC0>,
++					 <&clkc CLKID_SPICC0_GATE>;
++				clock-names = "core", "async";
++				#address-cells = <1>;
++				#size-cells = <0>;
++				status = "disabled";
++			};
++
++			spicc1: spi@52000 {
++				compatible = "amlogic,meson-g12a-spicc";
++				reg = <0x0 0x52000 0x0 0x44>;
++				interrupts = <GIC_SPI 184 IRQ_TYPE_LEVEL_HIGH>;
++				clocks = <&clkc CLKID_SPICC1>,
++					 <&clkc CLKID_SPICC1_GATE>;
++				clock-names = "core", "async";
++				#address-cells = <1>;
++				#size-cells = <0>;
++				status = "disabled";
++			};
++
++			pwm_ab: pwm@58000 {
++				compatible = "amlogic,meson-s4-pwm";
++				reg = <0x0 0x58000 0x0 0x24>;
++				#pwm-cells = <3>;
++				clocks = <&clkc CLKID_PWM_A_GATE>,
++						<&clkc CLKID_PWM_B_GATE>;
++				clock-names = "clkin0", "clkin1";
++				status = "disabled";
++			};
++
++			pwm_cd: pwm@5a000 {
++				compatible = "amlogic,meson-s4-pwm";
++				reg = <0x0 0x5a000 0x0 0x24>;
++				#pwm-cells = <3>;
++				clocks = <&clkc CLKID_PWM_C_GATE>,
++						<&clkc CLKID_PWM_D_GATE>;
++				clock-names = "clkin0", "clkin1";
++				status = "disabled";
++			};
++
++			pwm_ef: pwm@5c000 {
++				compatible = "amlogic,meson-s4-pwm";
++				reg = <0x0 0x5c000 0x0 0x24>;
++				#pwm-cells = <3>;
++				clocks = <&clkc CLKID_PWM_E_GATE>,
++						<&clkc CLKID_PWM_F_GATE>;
++				clock-names = "clkin0", "clkin1";
++				status = "disabled";
++			};
++
++			pwm_gh: pwm@5e000 {
++				compatible = "amlogic,meson-s4-pwm";
++				reg = <0x0 0x5e000 0x0 0x24>;
++				#pwm-cells = <3>;
++				clocks = <&clkc CLKID_PWM_G_GATE>,
++						<&clkc CLKID_PWM_H_GATE>;
++				clock-names = "clkin0", "clkin1";
++				status = "disabled";
++			};
++
++			pwm_ij: pwm@60000 {
++				compatible = "amlogic,meson-s4-pwm";
++				reg = <0x0 0x60000 0x0 0x24>;
++				#pwm-cells = <3>;
++				clocks = <&clkc CLKID_PWM_I_GATE>,
++						<&clkc CLKID_PWM_J_GATE>;
++				clock-names = "clkin0", "clkin1";
++				status = "disabled";
++			};
++
++			i2c0: i2c@66000 {
++				compatible = "amlogic,meson-axg-i2c";
++				reg = <0x0 0x66000 0x0 0x48>;
++				interrupts = <GIC_SPI 160 IRQ_TYPE_EDGE_RISING>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++				clocks = <&clkc CLKID_I2C_M_A>;
++				status = "disabled";
++			};
++
++			i2c1: i2c@68000 {
++				compatible = "amlogic,meson-axg-i2c";
++				reg = <0x0 0x68000 0x0 0x48>;
++				interrupts = <GIC_SPI 161 IRQ_TYPE_EDGE_RISING>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++				clocks = <&clkc CLKID_I2C_M_B>;
++				status = "disabled";
++			};
++
++			i2c2: i2c@6a000 {
++				compatible = "amlogic,meson-axg-i2c";
++				reg = <0x0 0x6a000 0x0 0x48>;
++				interrupts = <GIC_SPI 162 IRQ_TYPE_EDGE_RISING>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++				clocks = <&clkc CLKID_I2C_M_C>;
++				status = "disabled";
++			};
++
++			i2c3: i2c@6c000 {
++				compatible = "amlogic,meson-axg-i2c";
++				reg = <0x0 0x6c000 0x0 0x48>;
++				interrupts = <GIC_SPI 163 IRQ_TYPE_EDGE_RISING>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++				clocks = <&clkc CLKID_I2C_M_D>;
++				status = "disabled";
++			};
++
++			i2c4: i2c@6e000 {
++				compatible = "amlogic,meson-axg-i2c";
++				reg = <0x0 0x6e000 0x0 0x48>;
++				interrupts = <GIC_SPI 164 IRQ_TYPE_EDGE_RISING>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++				clocks = <&clkc CLKID_I2C_M_E>;
++				status = "disabled";
++			};
++
++			uart_B: serial@7a000 {
++				compatible = "amlogic,meson-s4-uart",
++					     "amlogic,meson-ao-uart";
++				reg = <0x0 0x7a000 0x0 0x18>;
++				interrupts = <GIC_SPI 169 IRQ_TYPE_EDGE_RISING>;
++				status = "okay";
++				clocks = <&xtal>, <&clkc CLKID_UART_B>, <&xtal>;
++				clock-names = "xtal", "pclk", "baud";
++			};
++
++			cpu_temp: temperature-sensor@20000 {
++				compatible = "amlogic,g12a-cpu-thermal",
++					     "amlogic,g12a-thermal";
++				reg = <0x0 0x20000 0x0 0x50>, <0x0 0x10328 0x0 0x4>;
++				clocks = <&clkc CLKID_TS_CLK_GATE>;
++				#thermal-sensor-cells = <0>;
++			};
++
++			ddr_temp: temperature-sensor@22000 {
++				compatible = "amlogic,g12a-ddr-thermal",
++					     "amlogic,g12a-thermal";
++				reg = <0x0 0x22000 0x0 0x50>, <0x0 0x10370 0x0 0x4>;
++				clocks = <&clkc CLKID_TS_CLK_GATE>;
++				#thermal-sensor-cells = <0>;
++			};
++
++			eth_phy: mdio-multiplexer@28000 {
++				compatible = "amlogic,g12a-mdio-mux";
++				reg = <0x0 0x28000 0x0 0xa4>;
++
++				clocks = <&clkc CLKID_ETHPHY>,
++					 <&xtal>,
++					 <&clkc CLKID_MPLL_50M>;
++				clock-names = "pclk", "clkin0", "clkin1";
++				mdio-parent-bus = <&mdio0>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++
++				ext_mdio: mdio@0 {
++					reg = <0>;
++					#address-cells = <1>;
++					#size-cells = <0>;
++				};
++
++				int_mdio: mdio@1 {
++					reg = <1>;
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					internal_ephy: ethernet_phy@8 {
++						compatible = "ethernet-phy-id0180.3301",
++							     "ethernet-phy-ieee802.3-c22";
++						interrupts = <GIC_SPI 75 IRQ_TYPE_LEVEL_HIGH>;
++						reg = <8>;
++						max-speed = <100>;
++					};
++				};
++			};
++
++			reset: reset-controller@2000 {
++				compatible = "amlogic,meson-s4-reset";
++				reg = <0x0 0x2000 0x0 0x98>;
++				#reset-cells = <1>;
++			};
++
++			cpu_version {
++				compatible = "amlogic,meson-gx-ao-secure", "syscon";
++				reg=<0x0 0x10220 0x0 0x140>;
++				amlogic,has-chip-id;
++			};
++
++			usb2_phy0: phy@3c000 {
++				compatible = "amlogic,g12a-usb2-phy";
++				reg = <0x0 0x3c000 0x0 0x2000>;
++				clocks = <&xtal>;
++				clock-names = "xtal";
++				resets = <&reset RESET_USBPHY20>;
++				reset-names = "phy";
++				#phy-cells = <0>;
++			};
++
++			usb2_phy1: phy@3e000 {
++				compatible = "amlogic,g12a-usb2-phy";
++				reg = <0x0 0x3e000 0x0 0x2000>;
++				clocks = <&xtal>;
++				clock-names = "xtal";
++				resets = <&reset RESET_USBPHY21>;
++				reset-names = "phy";
++				#phy-cells = <0>;
++			};
++
++			usb3_pcie_phy: phy@2a000 {
++				compatible = "amlogic,g12a-usb3-pcie-phy";
++				reg = <0x0 0x2a000 0x0 0x2000>;
++				clocks = <&clkc CLKID_PCIE_PLL>;
++				clock-names = "ref_clk";
++				resets = <&reset RESET_PCIE_PHY>;
++				reset-names = "phy";
++				assigned-clocks = <&clkc CLKID_PCIE_PLL>;
++				assigned-clock-rates = <100000000>;
++				#phy-cells = <1>;
++			};
++
++			ir: ir@84040 {
++				compatible = "amlogic,meson-gxbb-ir";
++				reg = <0x0 0x84040 0x0 0xa4>;
++				interrupts = <GIC_SPI 22 IRQ_TYPE_EDGE_RISING>;
++				clocks = <&clkc CLKID_IR_CTRL>;
++				status = "disabled";
++			};
++		};
++
++		sd_emmc_c: mmc@fe08c000 {
++			compatible = "amlogic,meson-axg-mmc";
++			reg = <0x0 0xfe08c000 0x0 0x800>;
++			interrupts = <GIC_SPI 178 IRQ_TYPE_EDGE_RISING>;
++			resets = <&reset RESET_NAND_EMMC>;
++			status = "disabled";
++
++			clocks = <&clkc CLKID_NAND>,
++				 <&clkc CLKID_SD_EMMC_C_CLK>,
++				 <&clkc CLKID_FCLK_DIV2>;
++			clock-names = "core", "clkin0", "clkin1";
++		};
++
++		sd_emmc_b: sd@fe08a000 {
++			compatible = "amlogic,meson-axg-mmc";
++			reg = <0x0 0xfe08a000 0x0 0x800>;
++			interrupts = <GIC_SPI 177 IRQ_TYPE_EDGE_RISING>;
++			resets = <&reset RESET_SD_EMMC_B>;
++			status = "disabled";
++			clocks = <&clkc CLKID_SD_EMMC_B>,
++				 <&clkc CLKID_SD_EMMC_B_CLK>,
++				 <&clkc CLKID_FCLK_DIV2>;
++			clock-names = "core", "clkin0", "clkin1";
++		};
++
++		sd_emmc_a: sdio@fe088000 {
++			compatible = "amlogic,meson-axg-mmc";
++			reg = <0x0 0xfe088000 0x0 0x800>;
++			interrupts = <GIC_SPI 176 IRQ_TYPE_LEVEL_HIGH>;
++			resets = <&reset RESET_SD_EMMC_A>;
++			status = "disabled";
++			clocks = <&clkc CLKID_SD_EMMC_A>,
++				 <&clkc CLKID_SD_EMMC_A_CLK>,
++				 <&clkc CLKID_FCLK_DIV2>;
++			clock-names = "core", "clkin0", "clkin1";
++			cap-sdio-irq;
++			keep-power-in-suspend;
++		};
++
++		usb: usb@fe03a000 {
++			status = "disabled";
++			compatible = "amlogic,meson-g12a-usb-ctrl";
++			reg = <0x0 0xfe03a000 0x0 0xa0>;
++			interrupts = <GIC_SPI 16 IRQ_TYPE_LEVEL_HIGH>;
++			#address-cells = <2>;
++			#size-cells = <2>;
++			ranges;
++
++			clocks = <&clkc CLKID_USB>;
++			resets = <&reset RESET_USBCTRL>;
++
++			dr_mode = "host";
++
++			phys = <&usb2_phy0>, <&usb2_phy1>,
++			       <&usb3_pcie_phy PHY_TYPE_USB3>;
++			phy-names = "usb2-phy0", "usb2-phy1", "usb3-phy0";
++
++			dwc2: usb@fdd00000 {
++				compatible = "amlogic,meson-g12a-usb", "snps,dwc2";
++				reg = <0x0 0xfdd00000 0x0 0x100000>;
++				interrupts = <GIC_SPI 131 IRQ_TYPE_LEVEL_HIGH>;
++				clocks = <&clkc CLKID_USB1_TO_DDR>;
++				clock-names = "otg";
++				phys = <&usb2_phy1>;
++				phy-names = "usb2-phy";
++				dr_mode = "peripheral";
++				g-rx-fifo-size = <192>;
++				g-np-tx-fifo-size = <128>;
++				g-tx-fifo-size = <128 128 16 16 16>;
++			};
++
++			dwc3: usb@fde00000 {
++				compatible = "snps,dwc3";
++				reg = <0x0 0xfde00000 0x0 0x100000>;
++				interrupts = <GIC_SPI 130 IRQ_TYPE_LEVEL_HIGH>;
++				dr_mode = "host";
++				snps,dis_u2_susphy_quirk;
++				snps,quirk-frame-length-adjustment = <0x20>;
++				snps,parkmode-disable-ss-quirk;
++			};
++		};
++
++		ethmac: ethernet@fdc00000 {
++			compatible = "amlogic,meson-g12a-dwmac",
++				     "snps,dwmac-3.70a",
++				     "snps,dwmac";
++			reg = <0x0 0xfdc00000 0x0 0x10000>,
++			      <0x0 0xfe024000 0x0 0x8>;
++			interrupts = <GIC_SPI 74 IRQ_TYPE_LEVEL_HIGH>;
++			interrupt-names = "macirq";
++			clocks = <&clkc CLKID_ETH>,
++				 <&clkc CLKID_FCLK_DIV2>,
++				 <&clkc CLKID_MPLL2>;
++			clock-names = "stmmaceth", "clkin0", "clkin1";
++			rx-fifo-depth = <4096>;
++			tx-fifo-depth = <2048>;
++			mc_val = <0x4BE0C>;
++			status = "disabled";
++
++			mdio0: mdio {
++				#address-cells = <1>;
++				#size-cells = <0>;
++				compatible = "snps,dwmac-mdio";
++			};
++		};
++
++		uart_A: serial@fe078000 {
++			compatible = "amlogic,meson-s4-uart";
++			reg = <0x0 0xfe078000 0x0 0x18>;
++			interrupts = <GIC_SPI 168 IRQ_TYPE_EDGE_RISING>;
++			status = "disabled";
++			clocks = <&xtal>, <&clkc CLKID_UART_A>, <&xtal>;
++			clock-names = "xtal", "pclk", "baud";
++			pinctrl-names = "default";
++			pinctrl-0 = <&a_uart_pins1>;
++		};
++
++		uart_C: serial@fe07c000 {
++			compatible = "amlogic,meson-s4-uart";
++			reg = <0x0 0xfe07c000 0x0 0x18>;
++			interrupts = <GIC_SPI 170 IRQ_TYPE_EDGE_RISING>;
++			status = "disabled";
++			clocks = <&xtal>, <&clkc CLKID_UART_C>, <&xtal>;
++			clock-names = "xtal", "pclk", "baud";
++			pinctrl-names = "default";
++			pinctrl-0 = <&c_uart_pins>;
++		};
++
++		uart_D: serial@fe07e000 {
++			compatible = "amlogic,meson-s4-uart";
++			reg = <0x0 0xfe07e000 0x0 0x18>;
++			interrupts = <GIC_SPI 171 IRQ_TYPE_EDGE_RISING>;
++			status = "disabled";
++			clocks = <&xtal>, <&clkc CLKID_UART_D>, <&xtal>;
++			clock-names = "xtal", "pclk", "baud";
++			pinctrl-names = "default";
++			pinctrl-0 = <&d_uart_pins1>;
++		};
++
++		uart_E: serial@fe080000 {
++			compatible = "amlogic,meson-s4-uart";
++			reg = <0x0 0xfe080000 0x0 0x18>;
++			interrupts = <GIC_SPI 172 IRQ_TYPE_EDGE_RISING>;
++			status = "disabled";
++			clocks = <&xtal>, <&clkc CLKID_UART_E>, <&xtal>;
++			clock-names = "xtal", "pclk", "baud";
++			pinctrl-names = "default";
++			pinctrl-0 = <&e_uart_pins>;
++		};
++	};
++
++	rng {
++		compatible = "amlogic,meson-rng";
++		status = "okay";
++		#address-cells = <2>;
++		#size-cells = <2>;
++		reg = <0x0 0xfe440788 0x0 0x0c>;
++		quality = /bits/ 16 <1000>;
++		version = <2>;
++	};
++
++	wifi_pwm_conf:wifi_pwm_conf {
++		pwm_channel1_conf {
++			pwms = <&pwm_ef 0 30550 0>;
++			duty-cycle = <15270>;
++			times = <8>;
++		};
++		pwm_channel2_conf {
++			pwms = <&pwm_ef 2 30500 0>;
++			duty-cycle = <15250>;
++			times = <12>;
++		};
++	};
++
++	thermal-zones {
++		cpu_thermal: cpu-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <100>;
++			thermal-sensors = <&cpu_temp>;
++
++			trips {
++				cpu_passive: cpu-passive {
++					temperature = <85000>; /* millicelsius */
++					hysteresis = <2000>; /* millicelsius */
++					type = "passive";
++				};
++
++				cpu_hot: cpu-hot {
++					temperature = <95000>; /* millicelsius */
++					hysteresis = <2000>; /* millicelsius */
++					type = "hot";
++				};
++
++				cpu_critical: cpu-critical {
++					temperature = <110000>; /* millicelsius */
++					hysteresis = <2000>; /* millicelsius */
++					type = "critical";
++				};
++			};
++		};
++
++		ddr_thermal: ddr-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <100>;
++			thermal-sensors = <&ddr_temp>;
++
++			trips {
++				ddr_passive: ddr-passive {
++					temperature = <85000>; /* millicelsius */
++					hysteresis = <2000>; /* millicelsius */
++					type = "passive";
++				};
++
++				ddr_critical: ddr-critical {
++					temperature = <110000>; /* millicelsius */
++					hysteresis = <2000>; /* millicelsius */
++					type = "critical";
++				};
++			};
++		};
++	};
++};
++
++&periphs_pinctrl {
++	eth_pins: eth {
++		mux {
++			groups = "eth_mdio",
++				 "eth_mdc",
++				 "eth_rgmii_rx_clk",
++				 "eth_rx_dv",
++				 "eth_rxd0",
++				 "eth_rxd1",
++				 "eth_txen",
++				 "eth_txd0",
++				 "eth_txd1";
++			function = "eth";
++			drive-strength-microamp = <4000>;
++			bias-disable;
++		};
++	};
++
++	eth_rgmii_pins: eth-rgmii {
++		mux {
++			groups = "eth_rxd2_rgmii",
++				 "eth_rxd3_rgmii",
++				 "eth_rgmii_tx_clk",
++				 "eth_txd2_rgmii",
++				 "eth_txd3_rgmii";
++			function = "eth";
++			drive-strength-microamp = <4000>;
++			bias-disable;
++		};
++	};
++
++	i2c0_pins1:i2c0_pins1 {
++		mux {
++			groups = "i2c0_sda_c",
++				"i2c0_scl_c";
++			function = "i2c0";
++			bias-disable;
++		};
++	};
++
++	i2c0_pins2:i2c0_pins2 {
++		mux {
++			groups = "i2c0_sda_h",
++				"i2c0_scl_h";
++			function = "i2c0";
++			bias-disable;
++		};
++	};
++
++	i2c0_pins3:i2c0_pins3 {
++		mux {
++			groups = "i2c0_sda_z0",
++				"i2c0_scl_z1";
++			function = "i2c0";
++			bias-disable;
++		};
++	};
++
++	i2c0_pins4:i2c0_pins4 {
++		mux {
++			groups = "i2c0_sda_z7",
++				"i2c0_scl_z8";
++			function = "i2c0";
++			bias-disable;
++
++		};
++	};
++
++	i2c1_pins1:i2c1_pins1 {
++		mux {
++			groups = "i2c1_sda_z",
++				"i2c1_scl_z";
++			function = "i2c1";
++			bias-disable;
++		};
++	};
++
++	i2c1_pins2:i2c1_pins2 {
++		mux {
++			groups = "i2c1_sda_x",
++				"i2c1_scl_x";
++			function = "i2c1";
++			bias-disable;
++		};
++	};
++
++	i2c1_pins3:i2c1_pins3 {
++		mux {
++			groups = "i2c1_sda_h2",
++				"i2c1_scl_h3";
++			function = "i2c1";
++			bias-disable;
++		};
++	};
++
++	i2c1_pins4:i2c1_pins4 {
++		mux {
++			groups = "i2c1_sda_h6",
++				"i2c1_scl_h7";
++			function = "i2c1";
++			bias-disable;
++		};
++	};
++
++	i2c2_pins1:i2c2_pins1 {
++		mux {
++			groups = "i2c2_sda_x",
++				"i2c2_scl_x";
++			function = "i2c2";
++			bias-disable;
++		};
++	};
++
++	i2c2_pins2:i2c2_pins2 {
++		mux {
++			groups = "i2c2_sda_z10",
++				"i2c2_scl_z11";
++			function = "i2c2";
++			bias-disable;
++		};
++	};
++
++	i2c2_pins3:i2c2_pins3 {
++		mux {
++			groups = "i2c2_sda_z14",
++				"i2c2_scl_z15";
++			function = "i2c2";
++			bias-disable;
++		};
++	};
++
++	i2c3_pins1:i2c3_pins1 {
++		mux {
++			groups = "i2c3_sda_h",
++				"i2c3_scl_h";
++			function = "i2c3";
++			bias-disable;
++		};
++	};
++
++	i2c3_pins2:i2c3_pins2 {
++		mux {
++			groups = "i2c3_sda_a",
++				"i2c3_scl_a";
++			function = "i2c3";
++			bias-disable;
++		};
++	};
++
++	i2c4_pins1:i2c4_pins1 {
++		mux {
++			groups = "i2c4_sda_d",
++				"i2c4_scl_d";
++			function = "i2c4";
++			bias-disable;
++		};
++	};
++
++	i2c4_pins2:i2c4_pins2 {
++		mux {
++			groups = "i2c4_sda_e",
++				"i2c4_scl_e";
++			function = "i2c4";
++			bias-disable;
++		};
++	};
++
++	a_uart_pins1:a_uart1 {
++		mux {
++			groups = "uart_a_tx_d2",
++				"uart_a_rx_d3";
++			function = "uart_a";
++		};
++	};
++
++	a_uart_pins2:a_uart2 {
++		mux {
++			groups = "uart_a_tx_d8",
++				"uart_a_rx_d9";
++			function = "uart_a";
++		};
++	};
++
++	c_uart_pins:c_uart {
++		mux {
++			groups = "uart_c_tx",
++				"uart_c_rx";
++			bias-pull-up;
++			output-high;
++			function = "uart_c";
++		};
++	};
++
++	d_uart_pins1:d_uart1 {
++		mux {
++			groups = "uart_d_tx_x6",
++				"uart_d_rx_x7";
++			function = "uart_d";
++		};
++	};
++
++	d_uart_pins2:d_uart2 {
++		mux {
++			groups = "uart_d_tx_x10",
++				"uart_d_rx_x11";
++			function = "uart_d";
++		};
++	};
++
++	e_uart_pins:e_uart {
++		mux {
++			groups = "uart_e_tx",
++				"uart_e_rx",
++				"uart_e_cts",
++				"uart_e_rts";
++			bias-pull-up;
++			output-high;
++			function = "uart_e";
++		};
++	};
++	emmc_pins: emmc {
++		mux-0 {
++			groups = "emmc_nand_d0",
++				 "emmc_nand_d1",
++				 "emmc_nand_d2",
++				 "emmc_nand_d3",
++				 "emmc_nand_d4",
++				 "emmc_nand_d5",
++				 "emmc_nand_d6",
++				 "emmc_nand_d7",
++				 "emmc_cmd";
++			function = "emmc";
++			bias-pull-up;
++		};
++
++		mux-1 {
++			groups = "emmc_clk";
++			function = "emmc";
++			bias-disable;
++		};
++	};
++
++	emmc_ds_pins: emmc-ds {
++		mux {
++			groups = "emmc_nand_dqs";
++			function = "emmc";
++			bias-pull-down;
++		};
++	};
++
++	emmc_clk_gate_pins: emmc_clk_gate {
++		mux {
++			groups = "GPIOB_8";
++			function = "gpio_periphs";
++			bias-pull-down;
++		};
++	};
++
++	all_nand_pins: all_nand_pins {
++	mux {
++			groups = "emmc_nand_d0",
++				"emmc_nand_d1",
++				"emmc_nand_d2",
++				"emmc_nand_d3",
++				"emmc_nand_d4",
++				"emmc_nand_d5",
++				"emmc_nand_d6",
++				"emmc_nand_d7",
++				"nand_ce0",
++				"nand_ale",
++				"nand_cle",
++				"nand_wen_clk",
++				"nand_ren_wr";
++			function = "nand";
++			input-enable;
++		};
++	};
++
++	nand_cs_pins: nand_cs {
++		mux {
++			groups = "nand_ce0";
++			function = "nand";
++		};
++	};
++
++	sd_to_ao_uart_clr_pins: sd_to_ao_uart_clr_pins {
++		mux {
++			groups = "GPIOD_0",
++				   "GPIOD_1";
++			function = "gpio_periphs";
++		};
++	};
++
++	sdcard_pins: sdcard_pins {
++		mux-0 {
++			groups = "sdcard_d0_c",
++				 "sdcard_d1_c",
++				 "sdcard_d2_c",
++				 "sdcard_d3_c",
++				 "sdcard_cmd_c";
++			function = "sdcard";
++			bias-pull-up;
++		};
++
++		mux-1 {
++			groups = "sdcard_clk_c";
++			function = "sdcard";
++			bias-pull-up;
++		};
++	};
++
++	sdcard_clk_gate_pins: sdio_clk_gate_pins {
++		mux {
++//			groups = "GPIOC_4";
++			groups = "sdcard_clk_c";
++//			function = "gpio_periphs";
++			function = "sdcard";
++			bias-pull-down;
++		};
++	};
++
++	sdio_pins: sdio {
++		mux-0 {
++			groups = "sdio_d0_x",
++				 "sdio_d1_x",
++				 "sdio_d2_x",
++				 "sdio_d3_x",
++				 "sdio_cmd_x";
++			function = "sdio";
++			bias-pull-up;
++		};
++
++		mux-1 {
++			groups = "sdio_clk_x";
++			function = "sdio";
++			bias-disable;
++		};
++	};
++
++	sdio_clk_gate_pins: sdio_clk_gate {
++		mux {
++			groups = "GPIOX_4";
++			function = "gpio_periphs";
++			bias-pull-down;
++		};
++	};
++
++	hdmitx_hpd: hdmitx_hpd {
++		mux {
++			groups = "hdmitx_hpd_in";
++			function = "hdmitx";
++			bias-disable;
++		};
++	};
++
++	hdmitx_hpd_gpio: hdmitx_hpd_gpio {
++		mux {
++			groups = "GPIOH_1";
++			function = "gpio_periphs";
++			bias-disable;
++		};
++	};
++
++	hdmitx_ddc: hdmitx_ddc {
++		mux {
++			groups = "hdmitx_sda",
++				"hdmitx_sck";
++			function = "hdmitx";
++			bias-disable;
++		};
++	};
++
++	eecec_a: ee_ceca {
++		mux {
++			groups = "cec_a_h";
++			function = "cec_a";
++		};
++	};
++
++	eecec_b: ee_cecb {
++		mux {
++			groups = "cec_b_h";
++			function = "cec_b";
++		};
++	};
++
++	jtag_a_pins: jtag_a_pin {
++		mux {
++			groups = "jtag_1_tdi",
++				 "jtag_1_tdo",
++				 "jtag_1_clk",
++				 "jtag_1_tms";
++			function = "jtag_1";
++		};
++	};
++
++	jtag_b_pins: jtag_b_pin {
++		mux {
++			groups = "jtag_2_tdi",
++				 "jtag_2_tdo",
++				 "jtag_2_clk",
++				 "jtag_2_tms";
++			function = "jtag_2";
++		};
++	};
++
++	pwm_a_pins1: pwm_a_pins1 {
++		mux {
++			groups = "pwm_a_e";
++			function = "pwm_a";
++		};
++	};
++
++	pwm_a_pins2: pwm_a_pins2 {
++		mux {
++			groups = "pwm_a_x";
++			function = "pwm_a";
++		};
++	};
++
++	pwm_b_pins1: pwm_b_pins1 {
++		mux {
++			groups = "pwm_b_h";
++			function = "pwm_b";
++		};
++	};
++
++	pwm_b_pins2: pwm_b_pins2 {
++		mux {
++			groups = "pwm_b_z0";
++			function = "pwm_b";
++		};
++	};
++
++	pwm_b_pins3: pwm_b_pins3 {
++		mux {
++			groups = "pwm_b_z13";
++			function = "pwm_b";
++		};
++	};
++
++	pwm_b_pins4: pwm_b_pins4 {
++		mux {
++			groups = "pwm_b_x7";
++			function = "pwm_b";
++		};
++	};
++
++	pwm_b_pins5: pwm_b_pins5 {
++		mux {
++			groups = "pwm_b_x19";
++			function = "pwm_b";
++		};
++	};
++
++	pwm_c_pins1: pwm_c_pins1 {
++		mux {
++			groups = "pwm_c_c";
++			function = "pwm_c";
++		};
++	};
++
++	pwm_c_pins2: pwm_c_pins2 {
++		mux {
++			groups = "pwm_c_x";
++			function = "pwm_c";
++		};
++	};
++
++	pwm_c_pins3: pwm_c_pins3 {
++		mux {
++			groups = "pwm_c_z";
++			function = "pwm_c";
++		};
++	};
++
++	pwm_d_pins1: pwm_d_pins1 {
++		mux {
++			groups = "pwm_d_z";
++			function = "pwm_d";
++		};
++	};
++
++	pwm_d_pins2: pwm_d_pins2 {
++		mux {
++			groups = "pwm_d_x3";
++			function = "pwm_d";
++		};
++	};
++
++	pwm_d_pins3: pwm_d_pins3 {
++		mux {
++			groups = "pwm_d_x6";
++			function = "pwm_d";
++		};
++	};
++
++	pwm_e_pins: pwm_e_pins {
++		mux {
++			groups = "pwm_e";
++			function = "pwm_e";
++		};
++	};
++
++	pwm_f_pins1: pwm_f_pins1 {
++		mux {
++			groups = "pwm_f_x";
++			function = "pwm_f";
++		};
++	};
++
++	pwm_f_pins2: pwm_f_pins2 {
++		mux {
++			groups = "pwm_f_h";
++			function = "pwm_f";
++		};
++	};
++
++	pwm_f_pins3: pwm_f_pins3 {
++		mux {
++			groups = "pwm_f_z";
++			function = "pwm_f";
++		};
++	};
++
++	pwm_g_pins: pwm_g_pins {
++		mux {
++			groups = "pwm_g";
++			function = "pwm_g";
++		};
++	};
++
++	pwm_h_pins: pwm_h_pins {
++		mux {
++			groups = "pwm_h";
++			function = "pwm_h";
++		};
++	};
++
++	pwm_i_pins1: pwm_i_pins1 {
++		mux {
++			groups = "pwm_i_d4";
++			function = "pwm_i";
++		};
++	};
++
++	pwm_i_pins2: pwm_i_pins2 {
++		mux {
++			groups = "pwm_i_d6";
++			function = "pwm_i";
++		};
++	};
++
++	pwm_j_pins1: pwm_j_pins1 {
++		mux {
++			groups = "pwm_j_e";
++			function = "pwm_j";
++		};
++	};
++
++	pwm_j_pins2: pwm_j_pins2 {
++		mux {
++			groups = "pwm_j_d5";
++			function = "pwm_j";
++		};
++	};
++
++	pwm_j_pins3: pwm_j_pins3 {
++		mux {
++			groups = "pwm_j_d10";
++			function = "pwm_j";
++		};
++	};
++
++	pwm_i_hiz_pins: pwm_i_hiz_pins {
++		mux {
++			groups = "pwm_i_hiz";
++			function = "pwm_i_hiz";
++		};
++	};
++
++	pwm_g_hiz_pins: pwm_g_hiz_pins {
++		mux {
++			groups = "pwm_g_hiz";
++			function = "pwm_g_hiz";
++		};
++	};
++
++	remote_pins: remote_pin {
++		mux {
++			groups = "remote_input_d5";
++			function = "remote_input";
++			bias-disable;
++		};
++	};
++
++	spicc0_pins_x: spicc0_pins_x {
++		mux {
++			groups = "spi_a_mosi_x",
++				 "spi_a_miso_x",
++				 //"spi_a_ss0_x",
++				 "spi_a_sclk_x";
++			function = "spi_a";
++		};
++	};
++
++	spicc0_pins_c: spicc0_pins_c {
++		mux {
++			groups = "spi_a_mosi_c",
++				 "spi_a_miso_c",
++				 //"spi_a_ss0_c",
++				 "spi_a_sclk_c";
++			function = "spi_a";
++		};
++	};
++
++	spicc1_pins_h: spicc1_pins_h {
++		mux {
++			groups = "spi_b_mosi_h",
++				 "spi_b_miso_h",
++				 //"spi_b_ss0_h",
++				 "spi_b_sclk_h";
++			function = "spi_b";
++		};
++	};
++
++	spifc_pins:spifc_pins {
++		mux {
++			groups = "nor_hold",
++				 "nor_d",
++				 "nor_q",
++				 "nor_c",
++				 "nor_wp",
++				 "nor_cs";
++			function = "nor";
++		};
++	};
++
++	irblaster_pins1:irblaster_pin1 {
++		mux {
++			groups = "remote_out_h";
++			function = "remote_out";
++		};
++	};
++
++	irblaster_pins2:irblaster_pin2 {
++		mux {
++			groups = "remote_out_z";
++			function = "remote_out";
++		};
++	};
++
++	irblaster_pins3:irblaster_pin3 {
++		mux {
++			groups = "remote_out_d4";
++			function = "remote_out";
++		};
++	};
++
++	irblaster_pins4:irblaster_pin4 {
++		mux {
++			groups = "remote_out_d9";
++			function = "remote_out";
++		};
++	};
++
++	sd_iso7816_pins:sd_iso7816_pins {
++		mux {
++			groups = "iso7816_clk_c",
++				"iso7816_data_c";
++			function = "iso7816";
++			input-enable;
++			bias-pull-down;
++		};
++	};
++
++	iso7816_pins_mode_0:iso7816_pins_mode_0 {
++		mux {
++			groups = "iso7816_data_c";
++			function = "iso7816";
++			input-enable;
++			bias-pull-down;
++		};
++	};
++
++	iso7816_pins_mode_1:iso7816_pins_mode_1 {
++		mux {
++			groups = "iso7816_data_x";
++			function = "iso7816";
++			input-enable;
++			bias-pull-down;
++		};
++	};
++
++	iso7816_pins_mode_2:iso7816_pins_mode_2 {
++		mux {
++			groups = "iso7816_data_h";
++			function = "iso7816";
++			input-enable;
++			bias-pull-down;
++		};
++	};
++
++	iso7816_pin_data_m_0_h:iso7816_pin_data_m_0_h {
++		mux {
++			groups = "GPIOC_6";
++			function = "gpio_periphs";
++			output-high;
++			bias-pull-up;
++		};
++	};
++
++	iso7816_pin_data_m_1_h:iso7816_pin_data_m_1_h {
++		mux {
++			groups = "GPIOX_9";
++			function = "gpio_periphs";
++			output-high;
++			bias-pull-up;
++		};
++	};
++
++	iso7816_pin_data_m_2_h:iso7816_pin_data_m_2_h {
++		mux {
++			groups = "GPIOH_7";
++			function = "gpio_periphs";
++			output-high;
++			bias-pull-up;
++		};
++	};
++
++	iso7816_pin_data_m_0_l:iso7816_pin_data_m_0_l {
++		mux {
++			groups = "GPIOC_6";
++			function = "gpio_periphs";
++			output-low;
++			bias-pull-up;
++		};
++	};
++
++	iso7816_pin_data_m_1_l:iso7816_pin_data_m_1_l {
++		mux {
++			groups = "GPIOX_9";
++			function = "gpio_periphs";
++			output-low;
++			bias-pull-up;
++		};
++	};
++
++	iso7816_pin_data_m_2_l:iso7816_pin_data_m_2_l {
++		mux {
++			groups = "GPIOH_7";
++			function = "gpio_periphs";
++			output-low;
++			bias-pull-up;
++		};
++	};
++};
++
++&gpu{
++	reg =   <0 0xFE400000 0 0x04000>, /*mali APB bus base address*/
++		<0 0xFE002000 0 0x01000>, /*reset register*/
++		<0 0xFF800000 0 0x01000>, /*aobus TODO update*/
++		<0 0xFF63c000 0 0x01000>, /*hiubus for clk cntl*/
++		<0 0xFE002000 0 0x01000>; /*reset register*/
++
++	interrupts = <GIC_SPI 144 IRQ_TYPE_LEVEL_HIGH>,
++		     <GIC_SPI 145 IRQ_TYPE_LEVEL_HIGH>,
++		     <GIC_SPI 146 IRQ_TYPE_LEVEL_HIGH>;
++	interrupt-names = "gpu", "mmu", "job";
++
++	resets = <&reset RESET_MALI>, <&reset RESET_MALI_APB>;
++
++	clk_cntl_reg = <0x57>;
++
++	clocks = <&clkc CLKID_MALI>;
++	clock-names = "gpu_mux";
++
++	/*
++	 * Mali clocking is provided by two identical clock paths
++	 * MALI_0 and MALI_1 muxed to a single clock by a glitch
++	 * free mux to safely change frequency while running.
++	 */
++	assigned-clocks = <&clkc CLKID_MALI_0_SEL>,
++			  <&clkc CLKID_MALI_0>,
++			  <&clkc CLKID_MALI>; /* Glitch free mux */
++	assigned-clock-parents = <&clkc CLKID_FCLK_DIV2P5>,
++				 <0>, /* Do Nothing */
++				 <&clkc CLKID_MALI_0>;
++	assigned-clock-rates = <0>, /* Do Nothing */
++				   <800000000>,
++				   <0>; /* Do Nothing */
++
++	tbl =  <&dvfs285_cfg
++		&dvfs400_cfg
++		&dvfs500_cfg
++		&dvfs666_cfg
++		&dvfs850_cfg
++		&dvfs850_cfg>;
++};
+diff --git a/arch/arm64/boot/dts/amlogic/mesong12a-bifrost.dtsi b/arch/arm64/boot/dts/amlogic/mesong12a-bifrost.dtsi
+new file mode 100644
+index 0000000..4e83cda
+--- /dev/null
++++ b/arch/arm64/boot/dts/amlogic/mesong12a-bifrost.dtsi
+@@ -0,0 +1,109 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Copyright (c) 2019 Amlogic, Inc. All rights reserved.
++ */
++
++/ {
++	gpu:bifrost {
++		compatible = "amlogic,meson-g12a-mali";
++		#cooling-cells = <2>;		/* min followed by max */
++		reg = <0 0xFFE40000 0 0x04000>, /*mali APB bus base address*/
++			<0 0xFFD01000 0 0x01000>, /*reset register*/
++			<0 0xFF800000 0 0x01000>, /*aobus for gpu pmu domain*/
++			<0 0xFF63c000 0 0x01000>, /*hiubus for gpu clk cntl*/
++			<0 0xFFD01000 0 0x01000>; /*reset register*/
++		interrupt-parent = <&gic>;
++		interrupts = <GIC_SPI 160 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 161 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 162 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "gpu", "mmu", "job";
++
++		tbl =  <&dvfs285_cfg
++			&dvfs400_cfg
++			&dvfs500_cfg
++			&dvfs666_cfg
++			&dvfs850_cfg
++			&dvfs850_cfg>;
++
++		dvfs125_cfg:clk125_cfg {
++			clk_freq = <125000000>;
++			clk_parent = "fclk_div4";
++			clkp_freq = <500000000>;
++			clk_reg = <0xA03>;
++			voltage = <1150>;
++			keep_count = <5>;
++			threshold = <30 120>;
++		};
++
++		dvfs250_cfg:dvfs250_cfg {
++			clk_freq = <250000000>;
++			clk_parent = "fclk_div4";
++			clkp_freq = <500000000>;
++			clk_reg = <0xA01>;
++			voltage = <1150>;
++			keep_count = <5>;
++			threshold = <0 76>;
++		};
++
++		dvfs285_cfg:dvfs285_cfg {
++			clk_freq = <285714285>;
++			clk_parent = "fclk_div7";
++			clkp_freq = <285714285>;
++			clk_reg = <0xE00>;
++			voltage = <1150>;
++			keep_count = <5>;
++			threshold = <0 76>;
++		};
++
++		dvfs400_cfg:dvfs400_cfg {
++			clk_freq = <400000000>;
++			clk_parent = "fclk_div5";
++			clkp_freq = <400000000>;
++			clk_reg = <0xC00>;
++			voltage = <1150>;
++			keep_count = <5>;
++			threshold = <80 120>;
++		};
++
++		dvfs500_cfg:dvfs500_cfg {
++			clk_freq = <500000000>;
++			clk_parent = "fclk_div4";
++			clkp_freq = <500000000>;
++			clk_reg = <0xA00>;
++			voltage = <1150>;
++			keep_count = <5>;
++			threshold = <80 120>;
++		};
++
++		dvfs666_cfg:dvfs666_cfg {
++			clk_freq = <666666666>;
++			clk_parent = "fclk_div3";
++			clkp_freq = <666666666>;
++			clk_reg = <0x800>;
++			voltage = <1150>;
++			keep_count = <5>;
++			threshold = <80 120>;
++		};
++
++		dvfs800_cfg:dvfs800_cfg {
++			clk_freq = <800000000>;
++			clk_parent = "fclk_div2p5";
++			clkp_freq = <800000000>;
++			clk_reg = <0x600>;
++			voltage = <1150>;
++			keep_count = <5>;
++			threshold = <80 255>;
++		};
++
++		dvfs850_cfg:dvfs850_cfg {
++			clk_freq = <846000000>;
++			clk_parent = "gp0_pll";
++			clkp_freq = <846000000>;
++			clk_reg = <0x200>;
++			voltage = <1150>;
++			keep_count = <5>;
++			threshold = <80 255>;
++		};
++	};
++
++};
+diff --git a/include/dt-bindings/pwm/meson.h b/include/dt-bindings/pwm/meson.h
+new file mode 100644
+index 0000000..3e3a10e
+--- /dev/null
++++ b/include/dt-bindings/pwm/meson.h
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * Copyright (c) 2019 Amlogic, Inc. All rights reserved.
++ */
++
++#ifndef _DT_BINDINGS_PWM_MESON_H
++#define _DT_BINDINGS_PWM_MESON_H
++
++/*defination for meson pwm channel index
++ *	for example:
++ *	1.there are four pwm controllers for axg:
++ *	pwm A/B ,pwm C/D, pwm AOA/AOB, pwm AOC/AOD.
++ *	each controller has four pwm channels:
++ *	MESON_PWM_0,MESON_PWM_1,MESON_PWM_2,MESON_PWM_3
++ *	when double pwm channels used, pwm channel
++ *	[ MESON_PWM_0 and MESON_PWM_2 ],
++ *	[ MESON_PWM_1 and MESON_PWM_3 ],
++ *	should be used together.
++ *
++ *	2.there are two three pwm controllers for m8b:
++ *	pwm A/B,pwm C/D,pwm E/F.
++ *	each controllere has two pwm channels:
++ *	MESON_PWM_0 and MESON_PWM_1.
++ */
++#define		MESON_PWM_0  0
++#define		MESON_PWM_1  1
++#define		MESON_PWM_2  2
++#define		MESON_PWM_3  3
++
++#endif
+-- 
+2.53.0
+

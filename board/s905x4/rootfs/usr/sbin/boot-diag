@@ -1,0 +1,167 @@
+#!/bin/sh
+# boot-diag: collect boot/runtime diagnostics for the S905X4 own-kernel port.
+# Writes a snapshot to the boot FAT32 partition (PC-readable from SD/USB, no
+# network needed) and mirrors key items to /dev/console. Runs automatically at
+# boot via init.d (early + late) and can be run manually: boot-diag manual
+#
+# POSIX sh / BusyBox ash compatible. Every external command is guarded so a
+# missing applet or a hang never blocks the boot.
+
+PHASE="${1:-manual}"
+TS="$(date +%Y%m%d-%H%M%S 2>/dev/null || echo unknown)"
+CON="/dev/console"
+OUT="/tmp/boot-diag/${PHASE}-${TS}"
+mkdir -p "$OUT"
+
+say() {
+	echo "[boot-diag] $*" > "$CON" 2>/dev/null
+	echo "[boot-diag] $*"
+}
+
+# run <timeout-secs> <cmd...>: guard against missing applet / hang.
+run() {
+	_t="$1"; shift
+	if command -v timeout >/dev/null 2>&1; then
+		timeout "$_t" "$@" 2>&1
+	else
+		"$@" 2>&1
+	fi
+}
+
+say "phase=$PHASE ts=$TS start"
+
+# --- locate and mount the boot FAT32 partition (p1 of the root disk) ---
+root_src="$(awk '$2=="/"{print $1; exit}' /proc/mounts)"
+case "$root_src" in
+	overlay|/dev/root|rootfs|"")
+		root_src="$(sed -n 's/.*root=\([^ ]*\).*/\1/p' /proc/cmdline)" ;;
+esac
+boot_dev=""
+case "$root_src" in
+	/dev/mmcblk*p*) boot_dev="${root_src%p*}p1" ;;
+	/dev/nvme*n*p*) boot_dev="${root_src%p*}p1" ;;
+	/dev/sd[a-z]*)  boot_dev="${root_src%[0-9]*}1" ;;
+esac
+mkdir -p /boot
+boot_mounted=no
+if grep -q ' /boot ' /proc/mounts; then
+	boot_mounted=yes
+else
+	for cand in "$boot_dev" /dev/sda1 /dev/mmcblk0p1 /dev/mmcblk1p1 /dev/mmcblk2p1; do
+		[ -b "$cand" ] || continue
+		if mount -t vfat -o rw,noatime "$cand" /boot 2>/dev/null; then
+			if [ -f /boot/boot.config ] || [ -f /boot/vmlinuz-6.18.59 ]; then
+				boot_dev="$cand"; boot_mounted=yes; break
+			fi
+			umount /boot 2>/dev/null
+		fi
+	done
+fi
+say "root_src=$root_src boot_dev=$boot_dev boot_mounted=$boot_mounted"
+
+# --- system / bootargs / release ---
+{
+	echo "### phase=$PHASE ts=$TS"
+	echo "### uptime"; cat /proc/uptime
+	echo "### uname"; uname -a
+	echo "### cmdline"; cat /proc/cmdline
+	echo "### release"; cat /etc/openwrt_release 2>/dev/null; cat /etc/immortalwrt_release 2>/dev/null
+} > "$OUT/00-system.txt"
+
+# --- full kernel ring buffer (clk/pinctrl/mmc/eth probe, panics) ---
+run 10 dmesg > "$OUT/01-dmesg.txt"
+
+# --- kernel config (BTF / BPF / btrfs built-in proof) ---
+if [ -r /proc/config.gz ]; then
+	zcat /proc/config.gz > "$OUT/02-config.txt" 2>/dev/null
+fi
+
+# --- BTF: the daed prerequisite ---
+{
+	echo "### /sys/kernel/btf"; ls -l /sys/kernel/btf/ 2>&1
+	echo "### vmlinux btf bytes"; wc -c < /sys/kernel/btf/vmlinux 2>/dev/null
+	echo "### relevant config"
+	grep -E 'DEBUG_INFO_BTF|BPF_SYSCALL|BPF_JIT|BPF_STREAM_PARSER|XDP_SOCKETS|BTRFS_FS=' "$OUT/02-config.txt" 2>/dev/null
+} > "$OUT/03-btf.txt" 2>&1
+
+# --- which DTB actually loaded ---
+{
+	echo "### model"; cat /sys/firmware/devicetree/base/model 2>/dev/null; echo
+	echo "### compatible"; tr '\0' ' ' < /sys/firmware/devicetree/base/compatible 2>/dev/null; echo
+} > "$OUT/04-dtb.txt" 2>&1
+
+# --- storage / mmc / eMMC (the historical 907 eMMC bug) ---
+{
+	echo "### /proc/mounts"; cat /proc/mounts
+	echo "### blkid"; run 8 blkid
+	echo "### lsblk"; run 8 lsblk
+	echo "### dev nodes"; ls -l /dev/mmcblk* /dev/sd* 2>/dev/null
+	echo "### mmc hosts"; ls -l /sys/class/mmc_host/ 2>/dev/null
+	echo "### dmesg mmc"; grep -iE 'mmc|sd_emmc|emmc|meson-gx-mmc' "$OUT/01-dmesg.txt" 2>/dev/null
+} > "$OUT/05-storage.txt" 2>&1
+
+# --- root filesystem (btrfs mount proof) ---
+{
+	echo "### root mount"; grep ' / ' /proc/mounts
+	echo "### btrfs show"; run 8 btrfs filesystem show /
+	echo "### df"; df -h 2>/dev/null
+} > "$OUT/06-rootfs.txt" 2>&1
+
+# --- clocks / pinctrl (debugfs may be disabled by bootargs) ---
+{
+	mount -t debugfs none /sys/kernel/debug 2>/dev/null
+	echo "### clk_summary"; head -200 /sys/kernel/debug/clk/clk_summary 2>/dev/null
+	echo "### pinctrl"; ls /sys/kernel/debug/pinctrl/ 2>/dev/null
+	echo "### dmesg clk/pinctrl"; grep -iE 'clk|clock|pinctrl|sc2|meson' "$OUT/01-dmesg.txt" 2>/dev/null | head -120
+} > "$OUT/07-clk-pinctrl.txt" 2>&1
+
+# --- network / ethernet PHY ---
+{
+	echo "### ip addr"; run 8 ip addr
+	echo "### ip link"; run 8 ip link
+	echo "### ip route"; run 8 ip route
+	echo "### net class"; ls -l /sys/class/net/ 2>/dev/null
+	echo "### eth0 ethtool"; run 8 ethtool eth0
+	echo "### dmesg net"; grep -iE 'eth|stmmac|dwmac|phy|link' "$OUT/01-dmesg.txt" 2>/dev/null | head -80
+} > "$OUT/08-network.txt" 2>&1
+
+# --- daed / dae / bpf ---
+{
+	echo "### daed/dae bin"; command -v daed; command -v dae
+	echo "### processes"; ps w 2>/dev/null | grep -iE 'daed|dae' | grep -v grep
+	echo "### bpffs"; grep bpf /proc/mounts; ls -l /sys/fs/bpf/ 2>/dev/null
+	echo "### logread dae/bpf"; run 8 logread 2>/dev/null | grep -iE 'dae|bpf' | tail -60
+} > "$OUT/09-daed.txt" 2>&1
+
+# --- modules + error summary ---
+{
+	echo "### lsmod"; lsmod 2>/dev/null
+	echo "### dmesg errors"; grep -iE 'error|fail|panic|oops|warn|bug|unable|timeout' "$OUT/01-dmesg.txt" 2>/dev/null | head -120
+} > "$OUT/10-modules-errors.txt" 2>&1
+
+# --- OpenWrt system log ---
+run 8 logread > "$OUT/11-logread.txt"
+
+# --- bundle ---
+tar czf "/tmp/boot-diag-${PHASE}-${TS}.tar.gz" -C /tmp/boot-diag "${PHASE}-${TS}" 2>/dev/null
+
+# --- persist to boot FAT32 (primary, network-independent) ---
+if [ "$boot_mounted" = yes ]; then
+	dest="/boot/boot-diag/${PHASE}-${TS}"
+	mkdir -p "$dest" 2>/dev/null
+	cp -a "$OUT/." "$dest/" 2>/dev/null
+	cp -a "/tmp/boot-diag-${PHASE}-${TS}.tar.gz" /boot/boot-diag/ 2>/dev/null
+	sync
+	say "saved to $dest"
+else
+	say "WARNING: boot FAT32 not mounted; bundle at /tmp/boot-diag-${PHASE}-${TS}.tar.gz"
+fi
+
+# --- mirror key items to console (serial if console=ttyAML0) ---
+say "===== boot-diag $PHASE summary ====="
+cat "$OUT/00-system.txt" > "$CON" 2>/dev/null
+cat "$OUT/03-btf.txt" > "$CON" 2>/dev/null
+cat "$OUT/05-storage.txt" > "$CON" 2>/dev/null
+cat "$OUT/10-modules-errors.txt" > "$CON" 2>/dev/null
+say "===== end boot-diag $PHASE ====="
+exit 0

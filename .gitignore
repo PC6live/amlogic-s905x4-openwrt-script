@@ -1,0 +1,26 @@
+# Kernel build artifacts
+*.o
+*.o.*
+*.ko
+*.mod
+*.mod.c
+*.cmd
+.*.cmd
+*.symvers
+modules.order
+modules.builtin*
+vmlinux*
+Image
+Image.*
+*.dtb
+*.dtb.S
+.tmp_*
+.config
+.config.old
+System.map
+# Logs / scratch
+*.log
+.repo-work/
+# Editor
+*.swp
+*~

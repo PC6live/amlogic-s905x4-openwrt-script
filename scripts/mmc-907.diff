@@ -1,0 +1,10 @@
+451a452,456
+> 		
+> 		if(i==0)
+> 			ret = clk_set_rate(clk, 24000000);  // DEVMFC: from 4.9.180 needed for SC2 and S4
+> 		if (ret) 
+> 			return ret;
+803a809
+> 	cmd_cfg |= CMD_CFG_ERROR; /* stop in case of error */
+1330a1337
+> 	{ .compatible = "amlogic,meson-s4-mmc",		.data = &meson_axg_data },
