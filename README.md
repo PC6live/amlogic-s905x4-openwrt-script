@@ -27,9 +27,12 @@ transparent proxy), which requires native BTF and BPF events.
 - Rootfs switched to ophub's official OpenWrt SNAPSHOT (749 pkgs, `apk`); board
   overlay slimmed to 11 files. **daed is not built in** (installed post-boot).
 
-> **eMMC-only boot is not yet working** — the factory Android A/B U-Boot needs a
-> persistent devmfc multiboot `bootcmd`. See `scripts/emmc-boot/` (diagnosis +
-> OpenWrt-adapted scripts, prepared; read-only probe pending). USB boot is fine.
+- **eMMC-only boot works** (runtime-verified 2026-11-15): write the image to USB ->
+  boot -> LuCI "Install" -> power off, unplug USB -> boots from eMMC
+  (`root=/dev/mmcblk2p2`, `/boot=mmcblk2p1`). The installer writes
+  `cmd_pre_boot9=setenv root /dev/mmcblk2p2` into the eMMC boot partition's
+  box-config, and the shared box-config no longer touches `root`, so USB boots keep
+  the bootscript default `/dev/sda2`.
 
 ## Repository layout
 
@@ -37,7 +40,7 @@ transparent proxy), which requires native BTF and BPF events.
 |---|---|
 | `patches/` | 5-patch series, vanilla 6.18.59 -> SC2 port + openvfd (apply with `patch -p1` / `git am`) |
 | `config/kernel-6.18.59.config` | Full kernel `.config` (SC2 drivers + native BTF + dae BPF + CPUFREQ_DT=y + OPENVFD=m) |
-| `board/s905x4/` | ophub board support: bootfs (boot scripts, box-config) + rootfs overlay (network/dhcp/boot-diag/openvfd) |
+| `board/s905x4/` | ophub board support: bootfs (boot scripts, box-config) + rootfs overlay (network/dhcp/boot-diag/openvfd, `openwrt-install-amlogic` with eMMC root pinning) |
 | `board/ophub-customization.patch` | Diff against ophub upstream (`model_database.conf`, `remake`) adding the meson-sc2 family |
 | `scripts/` | Reference forward-port / eMMC-fix scripts used during the port |
 | `scripts/emmc-boot/` | eMMC-only boot fix: devmfc multiboot adapted to OpenWrt + read-only probe (see its README) |
@@ -90,9 +93,12 @@ sudo ./remake -b s905x4 -k 6.18.59 -a false
 - **Serial console**: S905X4 UART is **921600 8N1**; the kernel registers it as
   **ttyS0** (not ttyAML0). `earlycon=meson,0xfe07a000` carries early output.
 - **eMMC-only boot**: the factory Android A/B U-Boot runs `imgread dtb boot_a` on
-  plain power-on and fails without a persistent multiboot `bootcmd`. The fix is
-  devmfc's boot-order multiboot (no U-Boot replacement) — see `scripts/emmc-boot/`.
-  Writing the U-Boot env / re-partitioning eMMC is user-driven (soft-brick risk).
+  plain power-on and fails without a persistent devmfc multiboot `bootcmd` (see
+  `scripts/emmc-boot/`; writing the U-Boot env / re-partitioning eMMC is
+  user-driven, soft-brick risk). devmfc's stock `root=/dev/mmcblk${devnum}p2`
+  resolves to `mmcblk1p2` here (U-Boot devnum=1), but this box enumerates eMMC as
+  `mmcblk2` (DT aliases: mmc0=SDIO Wi-Fi, mmc1=SD slot, mmc2=eMMC), so the
+  installer pins the eMMC root explicitly at install time.
 - **daed kmods**: the rootfs feed's `kmod-*` target the distro kernel and do not
   load on 6.18.59; all required features are built into this kernel. daed itself
   is installed post-boot (`apk`); `XDP_SOCKETS_DIAG` is optional per dae docs.
