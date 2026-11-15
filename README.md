@@ -2,35 +2,45 @@
 
 Mainline Linux **6.18.59** port for the Amlogic **S905X4** (Meson **SC2**) SoC,
 targeting the **Vontar X4 Gigabit** TV box (4 GB RAM, RTL8211F Gigabit Ethernet,
-BCM4339 SDIO Wi-Fi). Built to run OpenWrt (ImmortalWrt) with **daed** (dae eBPF
+BCM4339 SDIO Wi-Fi, FD6551 front LED). Built to run OpenWrt with **daed** (dae eBPF
 transparent proxy), which requires native BTF and BPF events.
 
 > Terminology: this is **our own mainline kernel + forward-ported vendor patches**.
 > SC2 support is forward-ported from the vendor-derived `lss717/linux-6.6` tree;
 > the eMMC fix derives from the vendor 4.9.180 / devmfc work. Packaging uses
-> `ophub/amlogic-s9xxx-openwrt` with the official ImmortalWrt rootfs.
+> `ophub/amlogic-s9xxx-openwrt` with ophub's **official OpenWrt SNAPSHOT** rootfs.
 
-## Status (runtime-verified)
+## Status (runtime-verified on the box)
 
 - Boots from USB to OpenWrt userspace (serial-proven): kernel 6.18.59, BTRFS root,
-  procd, eth0 (RTL8211F) / br-lan, Wi-Fi BCM4339.
+  procd, eth0 (RTL8211F) / br-lan `.253`, Wi-Fi BCM4339.
 - `CONFIG_DEBUG_INFO_BTF=y` -> `/sys/kernel/btf/vmlinux` (~6 MB) present.
-- `CONFIG_BPF_EVENTS=y` -> `trace_call_bpf` in kallsyms; **daed 1.27.0 loads its
-  eBPF programs/maps** (`/sys/fs/bpf/daed/`) and serves the dashboard on `:2023`.
-- All official dae kernel requirements satisfied (BPF / BPF_SYSCALL / BPF_JIT /
-  CGROUPS / KPROBES / KPROBE_EVENTS / UPROBE_EVENTS / NET_INGRESS / NET_EGRESS /
-  NET_SCH_INGRESS / NET_CLS_BPF / NET_CLS_ACT / BPF_STREAM_PARSER / DEBUG_INFO_BTF /
-  BPF_EVENTS).
+- `CONFIG_BPF_EVENTS=y` -> **daed 1.27.0 loads its eBPF programs/maps**
+  (`/sys/fs/bpf/daed/`) and serves the dashboard on `:2023`. All official dae
+  kernel requirements satisfied.
+- `CONFIG_CPUFREQ_DT=y` (built-in) -> cpufreq auto-registers at boot
+  (`cpufreq-dt`, governor `schedutil`, 1.0–1.8 GHz, 13 OPPs). The residual
+  `cpustat` "24 Mhz" banner is a cosmetic idle-clock-readback artifact, not a
+  cpufreq fault (left as-is by choice).
+- `CONFIG_OPENVFD=m` -> FD6551 front LED shows **time + network icon** (no temp),
+  autostart verified.
+- Rootfs switched to ophub's official OpenWrt SNAPSHOT (749 pkgs, `apk`); board
+  overlay slimmed to 11 files. **daed is not built in** (installed post-boot).
+
+> **eMMC-only boot is not yet working** — the factory Android A/B U-Boot needs a
+> persistent devmfc multiboot `bootcmd`. See `scripts/emmc-boot/` (diagnosis +
+> OpenWrt-adapted scripts, prepared; read-only probe pending). USB boot is fine.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `patches/` | 4-patch series, vanilla 6.18.59 -> SC2 port (verified to apply with `patch -p1` / `git am`) |
-| `config/kernel-6.18.59.config` | Full kernel `.config` (SC2 drivers + native BTF + dae BPF options) |
-| `board/s905x4/` | ophub board support: bootfs (boot scripts, box-config) + rootfs (network/dhcp/boot-diag) |
+| `patches/` | 5-patch series, vanilla 6.18.59 -> SC2 port + openvfd (apply with `patch -p1` / `git am`) |
+| `config/kernel-6.18.59.config` | Full kernel `.config` (SC2 drivers + native BTF + dae BPF + CPUFREQ_DT=y + OPENVFD=m) |
+| `board/s905x4/` | ophub board support: bootfs (boot scripts, box-config) + rootfs overlay (network/dhcp/boot-diag/openvfd) |
 | `board/ophub-customization.patch` | Diff against ophub upstream (`model_database.conf`, `remake`) adding the meson-sc2 family |
 | `scripts/` | Reference forward-port / eMMC-fix scripts used during the port |
+| `scripts/emmc-boot/` | eMMC-only boot fix: devmfc multiboot adapted to OpenWrt + read-only probe (see its README) |
 | `docs/PORTING-PLAN.md` | Detailed working log (some early conclusions superseded — see Status above) |
 
 ## Patch series
@@ -39,8 +49,10 @@ transparent proxy), which requires native BTF and BPF events.
 2. `0002` pinctrl: meson: SC2 pinctrl driver + GPIO binding
 3. `0003` arm64: dts: amlogic: SC2 S905X4 boards (ah212 / gbit / hk1-rbox-x4) + bifrost GPU dtsi + PWM binding
 4. `0004` mmc: meson-gx: SC2/S4 eMMC fix (24 MHz clkin0, CMD_CFG_ERROR, s4-mmc compatible)
+5. `0005` auxdisplay: openvfd: OpenVFD LED display driver (FD628/FD650 family incl. FD6551; SW/HW I2C + SPI)
 
-23 source files, ~12.3k insertions. No build artifacts.
+SC2 series (0001–0004): 23 source files, ~12.3k insertions. openvfd (0005): 41
+files, ~6.9k insertions. No build artifacts.
 
 ## Reproduce
 
@@ -49,7 +61,7 @@ transparent proxy), which requires native BTF and BPF events.
 wget https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.59.tar.xz
 tar xf linux-6.18.59.tar.xz && cd linux-6.18.59
 
-# 2. Apply the SC2 port
+# 2. Apply the port
 git init && git add -A && git commit -m vanilla   # optional, for git am
 git am /path/to/patches/000*.patch
 #   (or: for p in /path/to/patches/000*.patch; do patch -p1 < "$p"; done)
@@ -77,14 +89,20 @@ sudo ./remake -b s905x4 -k 6.18.59 -a false
   relocation ("Synchronous Abort").
 - **Serial console**: S905X4 UART is **921600 8N1**; the kernel registers it as
   **ttyS0** (not ttyAML0). `earlycon=meson,0xfe07a000` carries early output.
-- **daed kmods**: the ImmortalWrt feed's `kmod-*` target the distro kernel (6.12.x)
-  and do not load on 6.18.59; all required features are built into this kernel
-  (`VETH=m` uses our own module). `XDP_SOCKETS_DIAG` is optional per dae docs.
+- **eMMC-only boot**: the factory Android A/B U-Boot runs `imgread dtb boot_a` on
+  plain power-on and fails without a persistent multiboot `bootcmd`. The fix is
+  devmfc's boot-order multiboot (no U-Boot replacement) — see `scripts/emmc-boot/`.
+  Writing the U-Boot env / re-partitioning eMMC is user-driven (soft-brick risk).
+- **daed kmods**: the rootfs feed's `kmod-*` target the distro kernel and do not
+  load on 6.18.59; all required features are built into this kernel. daed itself
+  is installed post-boot (`apk`); `XDP_SOCKETS_DIAG` is optional per dae docs.
 
 ## Provenance & license
 
 - SC2 support forward-ported from `lss717/linux-6.6` (Amlogic vendor-derived).
 - eMMC fix derived from vendor 4.9.180 / `devmfc`.
-- Packaging: `ophub/amlogic-s9xxx-openwrt`; rootfs: official ImmortalWrt 25.12.2.
+- openvfd driver forward-ported from `lss717` (OpenVFD V1.4.2).
+- Packaging: `ophub/amlogic-s9xxx-openwrt`; rootfs: ophub official OpenWrt SNAPSHOT.
+- eMMC boot scripts adapted from `devmfc/debian-on-amlogic`.
 - Kernel patches are GPL-2.0-only, consistent with the Linux kernel and the
   upstream sources they derive from.

@@ -618,3 +618,46 @@ sha256 751a88da0a6afacb3475eb8313cc963d07991af31aaece4a5be1267fa0847cd2）已交
 3. 越过 u-boot USB 崩溃后，才轮到验证 dtb_addr 修复 → 内核启动 → daed eBPF（BPF_EVENTS 已具备）。
 
 **状态区分**：串口可读=**运行时已确认**；启动成功=**仍未达成**（阻塞于厂方 u-boot xHCI，非自有固件问题）。
+
+> 注：§9k 的"xHCI 崩溃循环"结论后续被纠正——真因是 34MB 内核 image_size 在 os_addr=0x02000000 处覆盖 DTB@0x04000000。见 §9l。
+
+## 9l. 启动成功：os_addr 修复 + 进入 userspace + daed 验证（2026-11-14，运行时已确认）
+
+- **真因（纠正 §9j/§9k）**：新 34MB 内核 image_size=0x20F0000，os_addr=0x02000000 时末端 0x040F0000 **覆盖 DTB@0x04000000**；旧 29MB 内核末端 0x03CF0000 在 DTB 之下故能启动。厂方 u-boot 把干净 DTB 膨胀到 0x13a000，重定位拷贝越界 → booti Synchronous Abort。
+- **修复（运行时实证）**：`os_addr=0x01000000`（内核末端 0x030F0000，距 DTB ~15MB）+ `dtb_addr=0x04000000`（0x05000000/0x08000000 会崩厂方 u-boot DTB 重定位）+ `dtbo_addr=0x04040000`，baked 进 `box-vontarx4_gigabit.config`。
+- 串口：DTB reloc OK → Starting kernel → boot 64bit kernel → **进入 userspace**。SSH 实证：uname 6.18.59、原生 BTF ~6MB、btrfs root、br-lan .253。工作串口控制台 = **ttyS0**（非 ttyAML0），earlycon=meson,0xfe07a000。
+- **daed 1.27.0** 安装（apk/USTC）并 eBPF 加载成功（/sys/fs/bpf/daed pins，dashboard :2023）；dae 官方内核需求全满足（XDP_SOCKETS_DIAG 可选）。
+- 网络定型：旁路由 br-lan=192.168.1.253/24，网关/DNS=192.168.1.1，DHCP 关闭。
+
+## 9m. openvfd 前面板 LED（2026-11-14，运行时已确认 + 已集成固件）
+
+- Vontar X4 前面板 = **FD6551**（FD650 家族，SW I2C 两线；非 TM1628/FD628，ophub fix-power-on-tm1628.config 是通用红鲱鱼）。
+- openvfd 驱动（lss717 drivers/auxdisplay/openvfd V1.4.2）前向移植到 6.18.59，`CONFIG_OPENVFD=m`；运行时探测 OK（periphs-banks base 512，clk=pin1/dat=pin0）。补丁 = `patches/0005`（41 文件，~6.9k 行）。
+- 显示 = **时间 + 网络图标，无温度**（用户要求）。POSIX-sh `/etc/init.d/openvfd`（rc.d K10/S95）+ `diy.conf`（FD6551）+ zoneinfo/Asia/Shanghai baked 进板级 overlay；开机自启运行时已验证。
+- 打包要点：modules tarball 需 `INSTALL_MOD_STRIP=1`（--strip-debug 保留 .BTF）+ 完整 `make modules`（非 M=）使 openvfd 进 modules.order；rootfs 为 btrfs → loop-mount 校验。
+
+## 9n. rootfs 切换 ophub 官方 OpenWrt + overlay 精简（2026-11-15，已交付）
+
+- 用户为**省维护**改用 ophub 自编译 rootfs（消除手维护的 48 包 overlay）。下载实际 release `OpenWrt_openwrt_main_save_2026.11` 的 `openwrt-armsr-armv8-generic-rootfs.tar.gz`（117268214 B）核实：**官方 OpenWrt SNAPSHOT R2026.11.14**（非 ImmortalWrt）、**apk-mbedtls**、aarch64_generic、**749 包**。
+- 含 luci-app-amlogic 26.11.0801-r2（完整 GUI）、btrfs-progs 6.11-r4、cypress-firmware-4339-sdio（BCM4339）、zoneinfo、parted/bash/perl/curl/jq/losetup/dosfstools/e2fsprogs；无 daed/dae/proxy/docker。**daed 不内置**（用户选择，保持固件整洁，boot 后自装）。
+- rootfs kmods 为 6.18.60-r1，remake 用我们的 6.18.59 替换 /lib/modules → 无影响。
+- **板级 overlay 830→11 文件**：仅留 etc/config/network(.253)+dhcp(lan ignore 1)、openvfd init+rc.d K10/S95+diy.conf、boot-diag early/late+rc.d S13/S99+usr/sbin/boot-diag。移除所有包文件 + ImmortalWrt apk db/world/distfeeds（ophub 提供）。
+- 旧 overlay + ImmortalWrt rootfs 保留在 .trash。remake EXIT=0，离线校验通过，交付 Downloads。
+
+## 9o. cpufreq 内置（=y）+ 设备验证 + cpustat 表象（2026-11-15，运行时已确认）
+
+- **空 banner 根因**：`CONFIG_CPUFREQ_DT=m` + ophub /etc/modules.d 无 cpufreq 项 → 不自动加载 → /sys/.../cpufreq 缺失 → 30-sysinfo.sh `cpustat` 空。DTB/OPP/regulator 完整。
+- **用户选内核内置修复**：`CONFIG_CPUFREQ_DT=y`（+PLATDEV=y，olddefconfig）→ 重编（非 root，BTF=y）→ remake → 离线校验 → 交付 `openwrt_official_amlogic_s905x4_k6.18.59_cpufreq-builtin_2026.11.15.img.gz`（252944393 B，sha256 19086e66…）。
+- **设备验证**：内核 6.18.59 #4，cpufreq **开机自动注册**（dmesg cpufreq_policy_online ~1.1s，无需 modprobe），driver=cpufreq-dt，governor=**schedutil**，min 1.0GHz/max 1.8GHz（ophub armcpu 服务按 /etc/config/amlogic 施加），13 OPPs 100000–2004000。
+- **残留 "24 Mhz" banner = 表象，非 cpufreq 故障**：/usr/bin/cpustat（Perl）读 cpuinfo_cur_freq 时 open→usleep(50000)→read，50ms 空闲期 SC2 时钟回读返回 24MHz xtal 父时钟。负载下 cpustat="1800 Mhz" 正确；scaling_cur_freq 从不掉到 24000。**用户选保持现状**（不补丁/不重编）。真实调频完全正常。
+
+## 9p. eMMC 单独启动失败根因 + devmfc 适配（2026-11-15，已诊断；脚本离线备好，待只读探测）
+
+- **根因（串口 serial-boot.log + 脚本实证）**：出厂 U-Boot 2019.01(Aug2023) 为 Android A/B：GPT 签名无效 → 用厂方 **Amlogic MPT**（25 Android 分区）→ active slot=0 → `imgread dtb boot_a` 期望 multi-dtb fmt **0x3** → 失败 → 升级扫描 USB/MMC 空 → `sc2_ah212#`。
+- **纠正**：我们的 s905x4 `aml_autoscript` 是**完整 devmfc 版**（非 truncated），`# saveenv` 注释属设计。真因 = 出厂 env **无持久化 multiboot bootcmd**（ophub 安装从不跑 aml-multiboot-setup.sh）→ 上电走 Android A/B 默认 bootcmd。
+- ophub eMMC 安装用**自有方案**（btrfs 4 分区 + emmc_autoscript/uEnv.txt/zImage），与 devmfc `cmd_bootsript_load` 找的 bootscript/cfgload/s905_autoscript/boot.scr 不一致。
+- **devmfc 方案（用户最初即用此方案，确认可启动）**：aml-multiboot-setup.sh 用 fw_setenv 持久化 boot_order（sd usb emmc org）+ cmd_boot_emmc（mmc 1，parts 1 2 1c 1b）；aml-part.sh 解析 MPT；aml-install-to-emmc.sh 把 boot FAT32 放在厂方 super 边界（~708MiB，保住低区 env），保留厂方 u-boot。
+- **env 覆盖风险**：S905X4 env finder 试 0x7400000(116MiB)→0x4f400000(1268MiB)；ophub boot@4MiB 可能覆盖 116MiB 的 env → 必须只读探测确认。
+- **用户选「适配 devmfc 脚本到 OpenWrt」**。已离线备好（bash -n 通过）`scripts/emmc-boot/`：aml-find-uboot-env.sh（busybox 安全只读 CRC 探测）、probe-emmc-boot.sh（只读总探测，apk 装 uboot-envtools）、aml-multiboot-setup.sh（apk/opkg 适配，fw_setenv 逻辑同 devmfc，**用户运行**）、aml-part.sh + README。rootfs 缺 uboot-envtools+rsync，有 parted/btrfs-progs/dosfstools。
+- **下一步**：用户 USB 启动 → 助手 SSH 只读探测（env 位置/eMMC p1 引导文件）→ 定方案（最小 env 修复+补 devmfc 引导文件 vs MPT 对齐重装 btrfs）→ **用户运行写脚本（红线：u-boot env/eMMC 由用户驱动）**。
+- **状态区分**：根因=串口+脚本已确认；适配脚本=离线备好（bash -n）；eMMC 单独启动=**仍未达成**（待探测+用户执行）。
