@@ -1,7 +1,0 @@
-#!/bin/sh /etc/rc.common
-# Early snapshot: runs after fstab/log but before network, so kernel probe
-# state is captured even if a later service stalls the boot.
-START=13
-start() {
-	/usr/sbin/boot-diag early
-}
