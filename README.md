@@ -70,11 +70,8 @@ Prerequisites:
   prepared once by OpenWrt, with `patches-6.12.112/0001..0006` copied into
   `target/linux/armsr/patches-6.12/900-0001..900-0006` **before** that
   preparation, and the S905X4 options appended to
-  `target/linux/armsr/armv8/config-6.12`. Treat the prepared tree as a build
-  input: never run `make target/linux/clean`, `make clean` or `make dirclean`
-  on it. Losing it is the only situation that requires another one-time
-  OpenWrt preparation.
-- Prebuilt toolchain (**never build GCC**):
+  `target/linux/armsr/armv8/config-6.12`.
+- Prebuilt toolchain:
   `openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst`
   from <https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/>,
   extracted under `toolchains/`; prefix `aarch64-openwrt-linux-musl-`.
@@ -89,19 +86,6 @@ env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" STAGING_DIR="$TC" \
   make ARCH=arm64 CROSS_COMPILE=aarch64-openwrt-linux-musl- LOCALVERSION= \
   -j"$(nproc)" Image dtbs modules
 ```
-
-Hard rules — these exist because violating them silently starts a full OpenWrt
-GCC/binutils/musl build (hours) and can change the ABI:
-
-1. Never run `make target/linux/compile`, `make kernel_oldconfig`,
-   `make toolchain/install` or `make tools/install` inside the OpenWrt tree.
-2. Always build with the prebuilt toolchain above. Keep
-   `env -u LD_LIBRARY_PATH` so the host's libraries cannot leak in.
-3. Kernel options live in `config/kernel-openwrt-6.12.112.config` and are copied
-   into the tree; do not use OpenWrt `menuconfig` for kernel options.
-4. Do not let `olddefconfig`/`oldconfig` silently rewrite the config. If a
-   symbol is rejected, fix the canonical config explicitly.
-5. Re-check the ABI invariants above before packaging.
 
 Packaging (ophub layout, `kernel/stable/${KVER}/`):
 
