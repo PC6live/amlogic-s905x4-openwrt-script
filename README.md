@@ -104,7 +104,7 @@ sudo ./remake -b s905x4 -k 6.12.112 -a false
 | `config/kernel-openwrt-*.config` | Canonical `.config` of the same-source OpenWrt kernel build (SC2 drivers + native BTF + nf_tables/nfqueue/act_bpf modules + OPENVFD) |
 | `config/kernel-*.config` | Legacy vanilla-kernel configs, kept for the standalone mainline build path |
 | `board/s905x4/` | ophub board support: bootfs (boot scripts, box-config) + rootfs overlay (network/dhcp/openvfd, `openwrt-install-amlogic` with eMMC root pinning) |
-| `board/ophub-customization.patch` | Diff against ophub upstream (`model_database.conf`, `remake`) adding the meson-sc2 family |
+| `board/ophub-customization.patch` | Diff against ophub upstream: meson-sc2 family (`model_database.conf`, `remake`), local dependency reuse and ImageBuilder mirror (`imagebuilder.sh`) |
 | `scripts/` | Reference forward-port / eMMC-fix scripts used during the port |
 | `scripts/emmc-boot/` | eMMC-only boot fix: devmfc multiboot adapted to OpenWrt + read-only probe (see its README) |
 | `docs/PORTING-PLAN.md` | Detailed working log (some early conclusions superseded — see Status above) |

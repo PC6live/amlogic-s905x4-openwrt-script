@@ -1,3 +1,42 @@
+diff --git a/config/imagebuilder/imagebuilder.sh b/config/imagebuilder/imagebuilder.sh
+index ecec54d..04789fb 100755
+--- a/config/imagebuilder/imagebuilder.sh
++++ b/config/imagebuilder/imagebuilder.sh
+@@ -68,12 +68,16 @@ download_imagebuilder() {
+     echo -e "${STEPS} Downloading OpenWrt ImageBuilder..."
+ 
+     # Downloading imagebuilder files
+-    if [[ "${op_sourse}" == "immortalwrt" ]]; then
+-        download_url="downloads.immortalwrt.org"
++    if [[ -n "${IB_MIRROR}" ]]; then
++        download_file="${IB_MIRROR}/releases/${op_branch}/targets/armsr/armv8/${op_sourse}-imagebuilder-${op_branch}-armsr-armv8.Linux-x86_64.tar.zst"
+     else
+-        download_url="downloads.openwrt.org"
++        if [[ "${op_sourse}" == "immortalwrt" ]]; then
++            download_url="downloads.immortalwrt.org"
++        else
++            download_url="downloads.openwrt.org"
++        fi
++        download_file="https://${download_url}/releases/${op_branch}/targets/armsr/armv8/${op_sourse}-imagebuilder-${op_branch}-armsr-armv8.Linux-x86_64.tar.zst"
+     fi
+-    download_file="https://${download_url}/releases/${op_branch}/targets/armsr/armv8/${op_sourse}-imagebuilder-${op_branch}-armsr-armv8.Linux-x86_64.tar.zst"
+     curl -fsSOL ${download_file}
+     [[ "${?}" -eq "0" ]] || error_msg "Failed to download: [ ${download_file} ]"
+ 
+@@ -104,7 +108,12 @@ adjust_settings() {
+     fi
+ 
+     # For other files
+-    # ......
++    # Use package mirror if IB_MIRROR is set
++    if [[ -n "${IB_MIRROR}" ]] && [[ -f "repositories.conf" ]]; then
++        sed -i "s|https://downloads.openwrt.org|${IB_MIRROR}|g" repositories.conf
++        sed -i "s|https://downloads.immortalwrt.org|${IB_MIRROR}|g" repositories.conf
++        echo -e "${INFO} Package feeds switched to mirror: [ ${IB_MIRROR} ]"
++    fi
+ 
+     sync && sleep 3
+     echo -e "${INFO} [ ${imagebuilder_path} ] directory contents: \n$(ls -lh . 2>/dev/null)"
 diff --git a/make-openwrt/openwrt-files/common-files/etc/model_database.conf b/make-openwrt/openwrt-files/common-files/etc/model_database.conf
 index 40fdfcb..fd963ec 100644
 --- a/make-openwrt/openwrt-files/common-files/etc/model_database.conf
@@ -17,7 +56,7 @@ index 40fdfcb..fd963ec 100644
  #-------+----------------------------------------------+---------+-----------------------------------------+-----------------------------+------------------------------------+--------------------------------+-------------------------------------------+----------------------+------------+-------------+----------------+-----------------------------------------------------+--------------------------+----------
  # 1.ID  2.MODEL                                        3.SOC     4.FDTFILE                                 5.TRUST_IMG                   6.MAINLINE_UBOOT                     7.BOOTLOADER_IMG                 8.DESCRIPTION                               9.KERNEL_TAGS          10.PLATFORM  11.FAMILY     12.BOOT_CONF     13.CONTRIBUTORS                                       14.BOARD                   15.BUILD
 diff --git a/remake b/remake
-index 37b10ea..e3a3dbb 100755
+index 37b10ea..49c02ea 100755
 --- a/remake
 +++ b/remake
 @@ -110,6 +110,8 @@ uboot_meson_g12a=("x96max.bin" "e900v22c.bin" "w103d.bin" "sei510.bin" "u200.bin
@@ -29,7 +68,102 @@ index 37b10ea..e3a3dbb 100755
  
  # Set OpenWrt default IP address
  openwrt_ip="192.168.1.1"
-@@ -959,7 +961,9 @@ replace_kernel() {
+@@ -526,44 +528,56 @@ download_depends() {
+         echo -e "${INFO} OpenWrt: firmware files already exist, skipping download."
+     fi
+ 
+-    # Download Armbian repository files
+-    git_tmp_path="$(mktemp -d)"
+-    git_pull_dir "${depends_repo}" main "${git_tmp_path}"
+-    # Remove Armbian-specific files from the [ sbin ] directory
+-    find "${git_tmp_path}" -type d -path "*/platform-files/*/rootfs/usr/sbin" -prune -exec rm -rf {} +
+-    # Move the platform files to the storage directory
+-    cp -af --update=none --no-preserve=ownership "${git_tmp_path}/build-armbian/armbian-files/platform-files/." "${platform_files}" ||
+-        error_msg "OpenWrt: platform-files download failed."
+-    echo -e "${INFO} OpenWrt: platform-files download completed."
+-    # Move the different files to the storage directory
+-    cp -af --update=none --no-preserve=ownership "${git_tmp_path}/build-armbian/armbian-files/different-files/." "${different_files}" ||
+-        error_msg "OpenWrt: different-files download failed."
+-    echo -e "${INFO} OpenWrt: different-files download completed."
+-    # Move the balethirq files to the storage directory
+-    cp -f --no-preserve=ownership "${git_tmp_path}/build-armbian/armbian-files/common-files/usr/sbin/balethirq.pl" "${common_files}/usr/sbin" ||
+-        error_msg "OpenWrt: balethirq.pl download failed."
+-    cp -f --no-preserve=ownership "${git_tmp_path}/build-armbian/armbian-files/common-files/etc/balance_irq" "${common_files}/etc" ||
+-        error_msg "OpenWrt: balance_irq download failed."
+-    echo -e "${INFO} OpenWrt: balethirq download completed."
+-    # Delete temporary files
+-    rm -rf "${git_tmp_path}"
+-
+-    # Download luci-app-amlogic install/update and other related files
+-    git_tmp_path="$(mktemp -d)"
+-    git_pull_dir "${script_repo}" main "${git_tmp_path}"
+-    # Move the sbin files to the storage directory
+-    cp -af --update=none --no-preserve=ownership "${git_tmp_path}/luci-app-amlogic/root/usr/sbin/." "${common_files}/usr/sbin" ||
+-        error_msg "luci-app-amlogic: sbin download failed."
+-    echo -e "${INFO} luci-app-amlogic: sbin download completed."
+-    find "${common_files}/usr/sbin/" -name "openwrt-*" -exec chmod +x {} + 2>/dev/null
+-    # Move the share files to the storage directory
+-    mkdir -p "${common_files}/usr/share/amlogic"
+-    cp -af --update=none --no-preserve=ownership "${git_tmp_path}/luci-app-amlogic/root/usr/share/amlogic/." "${common_files}/usr/share/amlogic" ||
+-        error_msg "luci-app-amlogic: share download failed."
+-    echo -e "${INFO} luci-app-amlogic: share download completed."
+-    find "${common_files}/usr/share/amlogic/" -type f -exec chmod +x {} + 2>/dev/null
+-    # Delete temporary files
+-    rm -rf "${git_tmp_path}"
++    # Download Armbian repository files (skip when local dependency files exist)
++    if [[ -d "${platform_files}" && -d "${different_files}" ]]; then
++        echo -e "${INFO} OpenWrt: dependency files already exist, skipping download."
++    else
++        git_tmp_path="$(mktemp -d)"
++        git_pull_dir "${depends_repo}" main "${git_tmp_path}"
++        # Remove Armbian-specific files from the [ sbin ] directory
++        find "${git_tmp_path}" -type d -path "*/platform-files/*/rootfs/usr/sbin" -prune -exec rm -rf {} +
++        # Move the platform files to the storage directory
++        cp -af --update=none --no-preserve=ownership "${git_tmp_path}/build-armbian/armbian-files/platform-files/." "${platform_files}" ||
++            error_msg "OpenWrt: platform-files download failed."
++        echo -e "${INFO} OpenWrt: platform-files download completed."
++        # Move the different files to the storage directory
++        cp -af --update=none --no-preserve=ownership "${git_tmp_path}/build-armbian/armbian-files/different-files/." "${different_files}" ||
++            error_msg "OpenWrt: different-files download failed."
++        echo -e "${INFO} OpenWrt: different-files download completed."
++        # Move the balethirq files to the storage directory
++        cp -f --no-preserve=ownership "${git_tmp_path}/build-armbian/armbian-files/common-files/usr/sbin/balethirq.pl" "${common_files}/usr/sbin" ||
++            error_msg "OpenWrt: balethirq.pl download failed."
++        cp -f --no-preserve=ownership "${git_tmp_path}/build-armbian/armbian-files/common-files/etc/balance_irq" "${common_files}/etc" ||
++            error_msg "OpenWrt: balance_irq download failed."
++        echo -e "${INFO} OpenWrt: balethirq download completed."
++        # Delete temporary files
++        rm -rf "${git_tmp_path}"
++    fi
++
++    # Download luci-app-amlogic install/update and other related files (skip when local files exist)
++    if [[ -f "${common_files}/usr/sbin/openwrt-install-amlogic" && -d "${common_files}/usr/share/amlogic" ]]; then
++        echo -e "${INFO} luci-app-amlogic: files already exist, skipping download."
++    else
++        git_tmp_path="$(mktemp -d)"
++        git_pull_dir "${script_repo}" main "${git_tmp_path}"
++        # Move the sbin files to the storage directory
++        cp -af --update=none --no-preserve=ownership "${git_tmp_path}/luci-app-amlogic/root/usr/sbin/." "${common_files}/usr/sbin" ||
++            error_msg "luci-app-amlogic: sbin download failed."
++        echo -e "${INFO} luci-app-amlogic: sbin download completed."
++        find "${common_files}/usr/sbin/" -name "openwrt-*" -exec chmod +x {} + 2>/dev/null
++        # Move the share files to the storage directory
++        mkdir -p "${common_files}/usr/share/amlogic"
++        cp -af --update=none --no-preserve=ownership "${git_tmp_path}/luci-app-amlogic/root/usr/share/amlogic/." "${common_files}/usr/share/amlogic" ||
++            error_msg "luci-app-amlogic: share download failed."
++        echo -e "${INFO} luci-app-amlogic: share download completed."
++        find "${common_files}/usr/share/amlogic/" -type f -exec chmod +x {} + 2>/dev/null
++        # Move the full root/ tree so the LuCI app (menu.d, rpcd ucode/acl, web views, init script) is included
++        cp -af --update=none --no-preserve=ownership "${git_tmp_path}/luci-app-amlogic/root/." "${common_files}/" ||
++            error_msg "luci-app-amlogic: root tree download failed."
++        echo -e "${INFO} luci-app-amlogic: root tree download completed."
++        # Delete temporary files
++        rm -rf "${git_tmp_path}"
++    fi
+ }
+ 
+ query_kernel() {
+@@ -959,7 +973,9 @@ replace_kernel() {
      # 01. For /boot five files
      tar -mxzf ${kernel_boot} -C ${tag_bootfs}
      [[ "${PLATFORM}" == "allwinner" ]] && (cd ${tag_bootfs} && cp -f uInitrd-${kernel_name} uInitrd && cp -f vmlinuz-${kernel_name} Image)
@@ -40,7 +174,7 @@ index 37b10ea..e3a3dbb 100755
      [[ "${PLATFORM}" == "rockchip" ]] && (cd ${tag_bootfs} && ln -sf uInitrd-${kernel_name} uInitrd && ln -sf vmlinuz-${kernel_name} Image)
      [[ "$(ls ${tag_bootfs}/*${kernel_name} -l 2>/dev/null | grep "^-" | wc -l)" -ge "2" ]] || error_msg "The /boot files is missing."
      [[ "${PLATFORM}" == "amlogic" ]] && get_textoffset "${tag_bootfs}/zImage"
-@@ -984,7 +988,8 @@ refactor_bootfs() {
+@@ -984,7 +1000,8 @@ refactor_bootfs() {
      cd "${tag_bootfs}"
  
      # Process Amlogic series boot partition files
