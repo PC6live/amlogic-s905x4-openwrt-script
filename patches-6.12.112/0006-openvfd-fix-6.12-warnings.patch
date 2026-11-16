@@ -1,0 +1,32 @@
+From: OpenWrt S905X4 build <noreply@example.com>
+Subject: [PATCH] auxdisplay: openvfd: fix 6.12 warning checks
+
+The OpenVFD vendor driver predates the stricter 6.12 warning checks.
+Add the missing prototypes and downgrade the remaining vendor-driver
+warnings for this module only, so the rest of the kernel keeps -Werror.
+
+---
+ drivers/auxdisplay/openvfd/Makefile                | 3 +++
+ drivers/auxdisplay/openvfd/controllers/seg7_ctrl.c | 5 +++++
+ 2 files changed, 8 insertions(+)
+
+--- a/drivers/auxdisplay/openvfd/Makefile
++++ b/drivers/auxdisplay/openvfd/Makefile
+@@ -1,3 +1,6 @@
++ccflags-y += -Wno-missing-prototypes -Wno-missing-declarations -Wno-undef -Wno-empty-body -Wno-error
++subdir-ccflags-y += -Wno-missing-prototypes -Wno-missing-declarations -Wno-undef -Wno-empty-body -Wno-error
++
+ obj-$(CONFIG_OPENVFD) := openvfd.o
+ openvfd-objs += protocols/i2c_sw.o
+ openvfd-objs += protocols/i2c_hw.o
+--- a/drivers/auxdisplay/openvfd/controllers/seg7_ctrl.c
++++ b/drivers/auxdisplay/openvfd/controllers/seg7_ctrl.c
+@@ -1,3 +1,8 @@
+ #include "controller.h"
+ 
++struct vfd_display_data;
++void transpose8rS64(unsigned char *A, unsigned char *B);
++size_t seg7_write_display_data(const struct vfd_display_data *data,
++			       unsigned short *raw_wdata, size_t sz);
++
+ #define LEDCODES_LEN	(sizeof(LED_decode_tab1)/sizeof(LED_decode_tab1[0]))

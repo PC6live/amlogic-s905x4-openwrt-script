@@ -4,10 +4,12 @@ Mainline kernel port and OpenWrt firmware build scripts for the Amlogic **S905X4
 (Meson **SC2**) SoC, targeting the **Vontar X4 Gigabit** TV box (4 GB RAM,
 RTL8211F Gigabit Ethernet, BCM4339 SDIO Wi-Fi, FD6551 front LED).
 
-The kernel is a mainline tree plus forward-ported vendor SC2 support. The kernel
-version is kept in sync with the OpenWrt release in use; each maintained series
-has its own patch directory and full config in this repo. **eBPF is enabled**
-(native BTF, BPF syscall/JIT/maps) for transparent-proxy and tracing workloads.
+The firmware kernel is the **OpenWrt release kernel tree** (official source +
+official patch queue + official build config) plus forward-ported vendor SC2
+support. The kernel version is kept in sync with the OpenWrt release in use;
+each maintained series has its own patch directory and full config in this repo.
+**eBPF is enabled** (native BTF, BPF syscall/JIT/maps) for transparent-proxy and
+tracing workloads.
 
 > Terminology: this is **our own mainline kernel + forward-ported vendor patches**.
 > SC2 support is forward-ported from the vendor-derived `lss717/linux-6.6` tree;
@@ -37,44 +39,77 @@ has its own patch directory and full config in this repo. **eBPF is enabled**
 
 ## Kernel / OpenWrt compatibility
 
-Module ABI is deliberately aligned with the official armsr/armv8 kernel so that
-official kmods can be installed directly:
+The firmware kernel is **not** a vanilla kernel with hand-aligned ABI: it is
+built from the same tree OpenWrt 25.12.6 used for armsr/armv8 (official source,
+official patch queue, official `config.buildinfo` options) with this repo's SC2
+patches appended. The module ABI therefore matches the release by construction,
+and official kmods install and load directly.
 
-- `CONFIG_PREEMPT_NONE=y` -> vermagic has **no** `preempt` token.
-- `# CONFIG_MODVERSIONS is not set`, `# CONFIG_MODULE_SIG is not set`.
-- `# CONFIG_KALLSYMS is not set`, `# CONFIG_PERF_EVENTS is not set`,
-  `# CONFIG_BPF_EVENTS is not set`, `# CONFIG_DEBUG_INFO_BTF_MODULES is not set`
-  to keep `sizeof(struct module)` at the official **640 bytes** (the module loader
-  rejects modules whose `.gnu.linkonce.this_module` section size differs).
-- `CONFIG_LIST_HARDENED=y` to export `__list_del_entry_valid_or_report`; official
-  modules inline that call, and without it they fail to load with
-  `Unknown symbol __list_del_entry_valid_or_report`.
-- `CONFIG_DEBUG_INFO_BTF=y` for native eBPF/BTF support.
+ABI invariants, re-checked after every build:
+
+- vermagic `6.12.112 SMP mod_unload aarch64`; `__crc_*` symbols absent/zero.
+- `# CONFIG_MODVERSIONS is not set`, `# CONFIG_MODULE_SIG is not set`,
+  `# CONFIG_KALLSYMS is not set`, `# CONFIG_PERF_EVENTS is not set`,
+  `# CONFIG_BPF_EVENTS is not set`, `# CONFIG_DEBUG_INFO_BTF_MODULES is not set`.
+- `CONFIG_PREEMPT_NONE=y` -> `.gnu.linkonce.this_module` is **640 bytes**
+  (0x280). The loader rejects modules whose section size differs.
+- `CONFIG_LIST_HARDENED=y` (official modules reference
+  `__list_del_entry_valid_or_report`).
+- `CONFIG_DEBUG_INFO_BTF=y` for native eBPF/BTF.
 
 Official kmod caveats: modules that do not exist in the release feed cannot be
 installed, and modules depending on OpenWrt-private kernel patches may still fail
 to load. Base modules (nftables, tun, wireguard, USB) are expected to work.
 
-## Build
+## Build (OpenWrt same-source kernel)
+
+Prerequisites:
+
+- OpenWrt 25.12.6 kernel tree
+  (`build_dir/target-aarch64_generic_musl/linux-armsr_armv8/linux-6.12.112`),
+  prepared once by OpenWrt, with `patches-6.12.112/0001..0006` copied into
+  `target/linux/armsr/patches-6.12/900-0001..900-0006` **before** that
+  preparation, and the S905X4 options appended to
+  `target/linux/armsr/armv8/config-6.12`. Treat the prepared tree as a build
+  input: never run `make target/linux/clean`, `make clean` or `make dirclean`
+  on it. Losing it is the only situation that requires another one-time
+  OpenWrt preparation.
+- Prebuilt toolchain (**never build GCC**):
+  `openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst`
+  from <https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/>,
+  extracted under `toolchains/`; prefix `aarch64-openwrt-linux-musl-`.
 
 ```sh
-# KVER = kernel version matching the OpenWrt release in use
-KVER=<kernel-version>
-wget "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KVER}.tar.xz"
-tar xf "linux-${KVER}.tar.xz" && cd "linux-${KVER}"
+TC=<toolchains>/openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64/toolchain-aarch64_generic_gcc-14.3.0_musl
+K=<openwrt-src>/build_dir/target-aarch64_generic_musl/linux-armsr_armv8/linux-6.12.112
 
-git init && git add -A && git commit -m vanilla
-git am "/path/to/patches-${KVER}/000"*.patch
-cp "/path/to/config/kernel-${KVER}.config" .config
-make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-# LOCALVERSION= prevents the kernelrelease "+" suffix from git
-make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- LOCALVERSION= -j"$(nproc)" Image dtbs modules
+cp config/kernel-openwrt-6.12.112.config "$K/.config"
+cd "$K"
+env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" STAGING_DIR="$TC" \
+  make ARCH=arm64 CROSS_COMPILE=aarch64-openwrt-linux-musl- LOCALVERSION= \
+  -j"$(nproc)" Image dtbs modules
 ```
 
-Packaging uses the ophub layout (`kernel/stable/${KVER}/`) and:
+Hard rules — these exist because violating them silently starts a full OpenWrt
+GCC/binutils/musl build (hours) and can change the ABI:
+
+1. Never run `make target/linux/compile`, `make kernel_oldconfig`,
+   `make toolchain/install` or `make tools/install` inside the OpenWrt tree.
+2. Always build with the prebuilt toolchain above. Keep
+   `env -u LD_LIBRARY_PATH` so the host's libraries cannot leak in.
+3. Kernel options live in `config/kernel-openwrt-6.12.112.config` and are copied
+   into the tree; do not use OpenWrt `menuconfig` for kernel options.
+4. Do not let `olddefconfig`/`oldconfig` silently rewrite the config. If a
+   symbol is rejected, fix the canonical config explicitly.
+5. Re-check the ABI invariants above before packaging.
+
+Packaging (ophub layout, `kernel/stable/${KVER}/`):
 
 ```sh
-sudo ./remake -b s905x4 -k "${KVER}" -a false
+# modules_install with INSTALL_MOD_STRIP=1, then
+# tar with --owner=0 --group=0 --numeric-owner: the bootfs is FAT32, so
+# uid-1000 archives make tar print chown errors during extraction.
+sudo ./remake -b s905x4 -k 6.12.112 -a false
 ```
 
 ## Repository layout
@@ -82,7 +117,8 @@ sudo ./remake -b s905x4 -k "${KVER}" -a false
 | Path | Contents |
 |---|---|
 | `patches*/` | Forward-ported SC2 + openvfd patch series, one directory per maintained kernel series |
-| `config/kernel-*.config` | Full kernel `.config` for the matching series (SC2 drivers + native BTF + eBPF + CPUFREQ_DT + OPENVFD) |
+| `config/kernel-openwrt-*.config` | Canonical `.config` of the same-source OpenWrt kernel build (SC2 drivers + native BTF + nf_tables/nfqueue/act_bpf modules + OPENVFD) |
+| `config/kernel-*.config` | Legacy vanilla-kernel configs, kept for the standalone mainline build path |
 | `board/s905x4/` | ophub board support: bootfs (boot scripts, box-config) + rootfs overlay (network/dhcp/boot-diag/openvfd, `openwrt-install-amlogic` with eMMC root pinning) |
 | `board/ophub-customization.patch` | Diff against ophub upstream (`model_database.conf`, `remake`) adding the meson-sc2 family |
 | `scripts/` | Reference forward-port / eMMC-fix scripts used during the port |
@@ -96,6 +132,7 @@ sudo ./remake -b s905x4 -k "${KVER}" -a false
 3. `0003` arm64: dts: amlogic: SC2 S905X4 boards (ah212 / gbit / hk1-rbox-x4) + bifrost GPU dtsi + PWM binding
 4. `0004` mmc: meson-gx: SC2/S4 eMMC fix (24 MHz clkin0, CMD_CFG_ERROR, s4-mmc compatible)
 5. `0005` auxdisplay: openvfd: OpenVFD LED display driver (FD628/FD650 family incl. FD6551; SW/HW I2C + SPI)
+6. `0006` auxdisplay: openvfd: fix 6.12 `-Werror` build failures (missing prototypes, `#undef`, empty body)
 
 SC2 series (0001–0004): 23 source files, ~12.3k insertions. openvfd (0005): 41
 files, ~6.9k insertions. No build artifacts.
