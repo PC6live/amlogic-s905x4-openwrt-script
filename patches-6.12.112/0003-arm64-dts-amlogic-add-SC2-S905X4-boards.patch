@@ -1729,10 +1729,10 @@ index 000000000..05fe6f64e
 +};
 diff --git a/arch/arm64/boot/dts/amlogic/meson-sc2.dtsi b/arch/arm64/boot/dts/amlogic/meson-sc2.dtsi
 new file mode 100644
-index 000000000..04f724eca
+index 0000000000000000000000000000000000000000..39c3a15362ae02835d2b8230645a5de46ac66106
 --- /dev/null
 +++ b/arch/arm64/boot/dts/amlogic/meson-sc2.dtsi
-@@ -0,0 +1,1645 @@
+@@ -0,0 +1,1647 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Copyright (c) 2019 Amlogic, Inc. All rights reserved.
@@ -2259,6 +2259,7 @@ index 000000000..04f724eca
 +					     "amlogic,g12a-thermal";
 +				reg = <0x0 0x20000 0x0 0x50>, <0x0 0x10328 0x0 0x4>;
 +				clocks = <&clkc CLKID_TS_CLK_GATE>;
++				amlogic,ao-secure = <&sec_AO>;
 +				#thermal-sensor-cells = <0>;
 +			};
 +
@@ -2267,6 +2268,7 @@ index 000000000..04f724eca
 +					     "amlogic,g12a-thermal";
 +				reg = <0x0 0x22000 0x0 0x50>, <0x0 0x10370 0x0 0x4>;
 +				clocks = <&clkc CLKID_TS_CLK_GATE>;
++				amlogic,ao-secure = <&sec_AO>;
 +				#thermal-sensor-cells = <0>;
 +			};
 +
@@ -2309,7 +2311,7 @@ index 000000000..04f724eca
 +				#reset-cells = <1>;
 +			};
 +
-+			cpu_version {
++			sec_AO: cpu_version {
 +				compatible = "amlogic,meson-gx-ao-secure", "syscon";
 +				reg=<0x0 0x10220 0x0 0x140>;
 +				amlogic,has-chip-id;
