@@ -50,7 +50,7 @@ else
 	for cand in "$boot_dev" /dev/sda1 /dev/mmcblk0p1 /dev/mmcblk1p1 /dev/mmcblk2p1; do
 		[ -b "$cand" ] || continue
 		if mount -t vfat -o rw,noatime "$cand" /boot 2>/dev/null; then
-			if [ -f /boot/boot.config ] || [ -f /boot/vmlinuz-6.18.59 ]; then
+			if [ -f /boot/boot.config ] || ls /boot/vmlinuz-* >/dev/null 2>&1; then
 				boot_dev="$cand"; boot_mounted=yes; break
 			fi
 			umount /boot 2>/dev/null

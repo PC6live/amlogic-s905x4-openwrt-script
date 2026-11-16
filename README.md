@@ -1,9 +1,16 @@
 # Amlogic S905X4 (Meson SC2) — mainline Linux port
 
-Mainline Linux **6.18.59** port for the Amlogic **S905X4** (Meson **SC2**) SoC,
-targeting the **Vontar X4 Gigabit** TV box (4 GB RAM, RTL8211F Gigabit Ethernet,
-BCM4339 SDIO Wi-Fi, FD6551 front LED). Built to run OpenWrt with **daed** (dae eBPF
-transparent proxy), which requires native BTF and BPF events.
+Mainline Linux port for the Amlogic **S905X4** (Meson **SC2**) SoC, targeting the
+**Vontar X4 Gigabit** TV box (4 GB RAM, RTL8211F Gigabit Ethernet, BCM4339 SDIO
+Wi-Fi, FD6551 front LED). Two kernel series are maintained:
+
+- **6.18.59** — original port (`patches/`, `config/kernel-6.18.59.config`).
+- **6.12.112** — matches OpenWrt 25.12.6 / ImmortalWrt 25.12 (`patches-6.12.112/`,
+  `config/kernel-6.12.112.config`); official kmods use vermagic
+  `6.12.112 SMP mod_unload aarch64`.
+
+Both are built to run OpenWrt with **daed** (dae eBPF transparent proxy), which
+requires native BTF.
 
 > Terminology: this is **our own mainline kernel + forward-ported vendor patches**.
 > SC2 support is forward-ported from the vendor-derived `lss717/linux-6.6` tree;
@@ -34,12 +41,51 @@ transparent proxy), which requires native BTF and BPF events.
   box-config, and the shared box-config no longer touches `root`, so USB boots keep
   the bootscript default `/dev/sda2`.
 
+## Kernel 6.12.112 (OpenWrt 25.12.6)
+
+The 6.12.112 series lets the firmware run with the same kernel version as the
+OpenWrt 25.12.6 userland/feed. The config is deliberately aligned with the
+official armsr/armv8 kernel for module ABI:
+
+- `CONFIG_PREEMPT_NONE=y` -> vermagic has **no** `preempt` token, matching
+  official modules (`6.12.112 SMP mod_unload aarch64`).
+- `# CONFIG_MODVERSIONS is not set`, `# CONFIG_MODULE_SIG is not set`.
+- `# CONFIG_KALLSYMS is not set`, `# CONFIG_PERF_EVENTS is not set`,
+  `# CONFIG_BPF_EVENTS is not set`, `# CONFIG_DEBUG_INFO_BTF_MODULES is not set`
+  to keep `sizeof(struct module)` at the official **640 bytes** (the 6.12 loader
+  rejects modules whose `.gnu.linkonce.this_module` section size differs).
+- `CONFIG_DEBUG_INFO_BTF=y` for `/sys/kernel/btf/vmlinux` (dae/daed).
+
+Official kmod caveats: the 25.12.6 armsr kmods feed has no `kmod-sched-bpf`
+(`sch_bpf` is not in Linux 6.12). Modules that depend on OpenWrt-private kernel
+patches may still fail to load; base kmods (nftables, tun, wireguard, USB) are
+expected to work.
+
+Reproduce:
+
+```sh
+wget https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.112.tar.xz
+tar xf linux-6.12.112.tar.xz && cd linux-6.12.112
+
+git init && git add -A && git commit -m vanilla
+git am /path/to/patches-6.12.112/000*.patch
+cp /path/to/config/kernel-6.12.112.config .config
+make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+# LOCALVERSION= prevents the kernelrelease "+" suffix from git
+make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- LOCALVERSION= -j"$(nproc)" Image dtbs modules
+```
+
+Packaging uses the same ophub layout (`kernel/stable/6.12.112/`) and
+`sudo ./remake -b s905x4 -k 6.12.112 -a false`.
+
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | `patches/` | 5-patch series, vanilla 6.18.59 -> SC2 port + openvfd (apply with `patch -p1` / `git am`) |
+| `patches-6.12.112/` | 5-patch series, vanilla 6.12.112 -> SC2 port + openvfd (adapted for 6.12 APIs) |
 | `config/kernel-6.18.59.config` | Full kernel `.config` (SC2 drivers + native BTF + dae BPF + CPUFREQ_DT=y + OPENVFD=m) |
+| `config/kernel-6.12.112.config` | Same for 6.12.112, with official module ABI alignment (see above) |
 | `board/s905x4/` | ophub board support: bootfs (boot scripts, box-config) + rootfs overlay (network/dhcp/boot-diag/openvfd, `openwrt-install-amlogic` with eMMC root pinning) |
 | `board/ophub-customization.patch` | Diff against ophub upstream (`model_database.conf`, `remake`) adding the meson-sc2 family |
 | `scripts/` | Reference forward-port / eMMC-fix scripts used during the port |

@@ -1,0 +1,43 @@
+From ead7559c71e613b8571b874b99ba8fec09c817d0 Mon Sep 17 00:00:00 2001
+From: port <port@local>
+Date: Mon, 16 Nov 2026 12:36:31 +0800
+Subject: [PATCH 4/5] mmc: meson-gx: SC2/S4 eMMC fix (907)
+
+---
+ drivers/mmc/host/meson-gx-mmc.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/drivers/mmc/host/meson-gx-mmc.c b/drivers/mmc/host/meson-gx-mmc.c
+index c7c067b94..71fb8ef0d 100644
+--- a/drivers/mmc/host/meson-gx-mmc.c
++++ b/drivers/mmc/host/meson-gx-mmc.c
+@@ -449,6 +449,10 @@ static int meson_mmc_clk_init(struct meson_host *host)
+ 					     "Missing clock %s\n", name);
+ 
+ 		mux_parent_names[i] = __clk_get_name(clk);
++		if (i == 0)
++			ret = clk_set_rate(clk, 24000000); /* SC2/S4: need 24MHz clkin0 init (from 4.9.180) */
++		if (ret)
++			return ret;
+ 	}
+ 
+ 	/* create the mux */
+@@ -801,6 +805,7 @@ static void meson_mmc_start_cmd(struct mmc_host *mmc, struct mmc_command *cmd)
+ 
+ 	cmd_cfg |= FIELD_PREP(CMD_CFG_CMD_INDEX_MASK, cmd->opcode);
+ 	cmd_cfg |= CMD_CFG_OWNER;  /* owned by CPU */
++	cmd_cfg |= CMD_CFG_ERROR; /* stop in case of error */
+ 
+ 	meson_mmc_set_response_bits(cmd, &cmd_cfg);
+ 
+@@ -1328,6 +1333,7 @@ static const struct of_device_id meson_mmc_of_match[] = {
+ 	{ .compatible = "amlogic,meson-gxl-mmc",	.data = &meson_gx_data },
+ 	{ .compatible = "amlogic,meson-gxm-mmc",	.data = &meson_gx_data },
+ 	{ .compatible = "amlogic,meson-axg-mmc",	.data = &meson_axg_data },
++	{ .compatible = "amlogic,meson-s4-mmc",	.data = &meson_axg_data },
+ 	{}
+ };
+ MODULE_DEVICE_TABLE(of, meson_mmc_of_match);
+-- 
+2.53.0
+
