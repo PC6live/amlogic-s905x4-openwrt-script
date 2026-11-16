@@ -54,6 +54,9 @@ official armsr/armv8 kernel for module ABI:
   `# CONFIG_BPF_EVENTS is not set`, `# CONFIG_DEBUG_INFO_BTF_MODULES is not set`
   to keep `sizeof(struct module)` at the official **640 bytes** (the 6.12 loader
   rejects modules whose `.gnu.linkonce.this_module` section size differs).
+- `CONFIG_LIST_HARDENED=y` to export `__list_del_entry_valid_or_report`; official
+  modules inline that call, and without it they fail to load with
+  `Unknown symbol __list_del_entry_valid_or_report`.
 - `CONFIG_DEBUG_INFO_BTF=y` for `/sys/kernel/btf/vmlinux` (dae/daed).
 
 Official kmod caveats: the 25.12.6 armsr kmods feed has no `kmod-sched-bpf`
