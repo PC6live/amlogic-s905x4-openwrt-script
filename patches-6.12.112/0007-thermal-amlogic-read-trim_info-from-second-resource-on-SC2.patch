@@ -1,0 +1,80 @@
+From: Heiner Kallweit <hkallweit1@gmail.com>
+Subject: [PATCH] thermal: amlogic: read trim_info from second resource on SC2
+
+On SC2 the trim_info registers are not part of ao-secure. The vendor
+driver specifies their location with a second IOMEM resource. Mimic this:
+if the device provides a second memory resource, ioremap it and read
+trim_info directly; otherwise fall back to the ao-secure syscon +
+u_efuse_off (g12a/a1 etc.). The ao-secure phandle is only required when
+no second resource is present.
+
+Backported to the OpenWrt 6.12.112 driver structure (logic inline in
+probe()/amlogic_thermal_initialize(), no probe_syscon helper). Original
+by Heiner Kallweit, via minimyth2 1752-thermal-amlogic-Support-reading-
+trim_info-on-SC2.patch. SC2 dtsi already carries the second reg
+(cpu_temp 0x10328, ddr_temp 0x10370), so no DT change is needed.
+
+Signed-off-by: Heiner Kallweit <hkallweit1@gmail.com>
+---
+--- a/drivers/thermal/amlogic_thermal.c
++++ b/drivers/thermal/amlogic_thermal.c
+@@ -100,6 +100,7 @@
+ 	struct clk *clk;
+ 	struct thermal_zone_device *tzd;
+ 	u32 trim_info;
++	void __iomem *trim_reg;
+ };
+ 
+ /*
+@@ -138,8 +139,11 @@
+ 	int ret = 0;
+ 	int ver;
+ 
+-	regmap_read(pdata->sec_ao_map, pdata->data->u_efuse_off,
+-		    &pdata->trim_info);
++	if (pdata->trim_reg)
++		pdata->trim_info = readl(pdata->trim_reg);
++	else
++		regmap_read(pdata->sec_ao_map, pdata->data->u_efuse_off,
++			    &pdata->trim_info);
+ 
+ 	ver = TSENSOR_TRIM_VERSION(pdata->trim_info);
+ 
+@@ -248,6 +252,7 @@
+ 	struct amlogic_thermal *pdata;
+ 	struct device *dev = &pdev->dev;
+ 	void __iomem *base;
++	struct resource *res;
+ 	int ret;
+ 
+ 	pdata = devm_kzalloc(dev, sizeof(*pdata), GFP_KERNEL);
+@@ -271,11 +276,24 @@
+ 	if (IS_ERR(pdata->clk))
+ 		return dev_err_probe(dev, PTR_ERR(pdata->clk), "failed to get clock\n");
+ 
+-	pdata->sec_ao_map = syscon_regmap_lookup_by_phandle
+-		(pdev->dev.of_node, "amlogic,ao-secure");
+-	if (IS_ERR(pdata->sec_ao_map)) {
+-		dev_err(dev, "syscon regmap lookup failed.\n");
+-		return PTR_ERR(pdata->sec_ao_map);
++	/*
++	 * On SC2 the trim_info register is not part of ao-secure; the vendor
++	 * driver locates it via a second memory resource. Prefer that when
++	 * present, otherwise fall back to the ao-secure syscon (g12a etc.).
++	 */
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
++	if (res) {
++		pdata->trim_reg = devm_ioremap_resource(dev, res);
++		if (IS_ERR(pdata->trim_reg))
++			return PTR_ERR(pdata->trim_reg);
++	} else {
++		pdata->sec_ao_map = syscon_regmap_lookup_by_phandle
++			(pdev->dev.of_node, "amlogic,ao-secure");
++		if (IS_ERR(pdata->sec_ao_map)) {
++			dev_err(dev, "syscon regmap lookup failed.
++");
++			return PTR_ERR(pdata->sec_ao_map);
++		}
+ 	}
+ 
+ 	pdata->tzd = devm_thermal_of_zone_register(&pdev->dev,

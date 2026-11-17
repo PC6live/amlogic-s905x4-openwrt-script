@@ -16,7 +16,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| `patches-6.12.112/0001..0006` | SC2 clk/pinctrl/dts/mmc-907/openvfd 前向移植补丁（纯源码） |
+| `patches-6.12.112/0001..0007` | SC2 clk/pinctrl/dts/mmc-907/openvfd 前向移植补丁（纯源码） |
 | `config/sc2-board-overlay.config` | **板级启用片段（单一可信源）**：SC2 驱动+cpufreq+reset+PWM+串口+BTF+OPENVFD+ABI 约束 |
 | `config/kernel-openwrt-6.12.112.config` | 完整 .config 快照（生成产物，精确复现用） |
 | `scripts/apply-board-overlay.sh` | 官方 config + 片段 → olddefconfig → 逐项验证无丢弃 |
@@ -34,7 +34,7 @@
 1. **项目仓库**：`git clone git@github.com:PC6live/amlogic-s905x4-openwrt-script.git "$W/amlogic-s905x4-openwrt-script"`
 2. **OpenWrt 25.12.6 源码**（含内核树）：下载 OpenWrt 25.12.6 source（`openwrt-25.12.6-src.tar.gz` 或 git tag v25.12.6），解压到 `$W/openwrt-25.12.6-src`。
    - 内核树准备后位于 `build_dir/target-aarch64_generic_musl/linux-armsr_armv8/linux-6.12.112`。
-   - **准备内核树前**，把 `patches-6.12.112/0001..0006` 拷入 `target/linux/armsr/patches-6.12/900-0001..900-0006`，让 OpenWrt 在准备时应用。
+   - **准备内核树前**，把 `patches-6.12.112/0001..0007` 拷入 `target/linux/armsr/patches-6.12/900-0001..900-0007`，让 OpenWrt 在准备时应用。
 3. **预编译 toolchain**（禁止自编 GCC）：
    `openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst`
    来自 <https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/>，解压到 `$W/toolchains/`。
@@ -121,8 +121,10 @@ sudo env http_proxy=http://172.20.32.1:7897 https_proxy=http://172.20.32.1:7897 
 - **符号命名**：cpufreq 核心 `CPU_FREQ`（有下划线），DT 驱动 `CPUFREQ_DT`（无下划线）；写错被 olddefconfig 静默丢弃。
 - **6.18→6.12 符号差异**：`RESET_MESON_COMMON/AUX`、`COMMON_CLK_MESON_PHASE/SCLK_DIV` 在 6.12 不存在/不 select，片段已剔除。
 - **OPENVFD** 在 `AUXDISPLAY` 菜单下，须 `AUXDISPLAY=y`。
-- **thermal**：`amlogic_thermal` 需 DT `amlogic,ao-secure` phandle；已在 0003 补丁给 `sec_AO` label +
-  cpu_temp/ddr_temp 补 phandle（**已编译进固件**；SC2 复用 g12a 驱动，运行时温度/校准准确性待实机测）。
+- **thermal**：SC2 的 trim_info **不在 ao-secure**，主线 g12a 驱动硬读 `sec_AO+0x128` 读错寄存器
+  （CPU probe `ver=0x32` → `-EINVAL`）。**0007 补丁**（backport Heiner Kallweit，via minimyth2 1752）
+  让驱动优先读 dtsi 第二段 reg（cpu_temp `0x10328`、ddr_temp `0x10370`）直取 trim_info，无第二段才回退
+  ao-secure；dtsi 第二段 reg 已在，无需改 DT。**CPU 温度/DDR 换源后读数待实机复测**。
 - `kmod-sched-bpf` 在 6.12 feed 不存在（主线移除 sch_bpf）；daed BTF 由内核内置提供。
 
 ## 7. 当前状态 / 待办
