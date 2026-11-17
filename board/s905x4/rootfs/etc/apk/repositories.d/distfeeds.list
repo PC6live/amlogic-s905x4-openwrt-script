@@ -1,0 +1,8 @@
+https://mirrors.ustc.edu.cn/openwrt/releases/25.12.6/targets/armsr/armv8/packages/packages.adb
+https://mirrors.ustc.edu.cn/openwrt/releases/25.12.6/packages/aarch64_generic/base/packages.adb
+https://mirrors.ustc.edu.cn/openwrt/releases/25.12.6/targets/armsr/armv8/kmods/6.12.112-1-67e205f26d0458c4d12f1fd315216398/packages.adb
+https://mirrors.ustc.edu.cn/openwrt/releases/25.12.6/packages/aarch64_generic/luci/packages.adb
+https://mirrors.ustc.edu.cn/openwrt/releases/25.12.6/packages/aarch64_generic/packages/packages.adb
+https://mirrors.ustc.edu.cn/openwrt/releases/25.12.6/packages/aarch64_generic/routing/packages.adb
+https://mirrors.ustc.edu.cn/openwrt/releases/25.12.6/packages/aarch64_generic/telephony/packages.adb
+https://mirrors.ustc.edu.cn/openwrt/releases/25.12.6/packages/aarch64_generic/video/packages.adb

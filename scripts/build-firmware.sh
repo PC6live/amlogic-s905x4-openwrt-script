@@ -100,10 +100,10 @@ staging() {
 }
 
 sync_overlay() {
-  cp -a "$R/board/s905x4/rootfs/etc/init.d/openvfd" "$DF/etc/init.d/openvfd"
-  mkdir -p "$DF/usr/sbin"
-  cp -a "$R/board/s905x4/rootfs/usr/sbin/openvfd-linkd" "$DF/usr/sbin/openvfd-linkd"
-  echo "已同步 openvfd init + linkd -> $DF"
+  mkdir -p "$DF"
+  # openwrt-install-amlogic 以 common-files 版为准（含 eMMC 修复），不从板级 overlay 覆盖。
+  ( cd "$R/board/s905x4/rootfs" && tar --exclude='./usr/sbin/openwrt-install-amlogic' -cf - . ) | ( cd "$DF" && tar -xf - )
+  echo "已同步板级 overlay -> $DF（含换源 distfeeds.list、dhcp/network、openvfd、diy.conf）"
 }
 
 rebuild_rootfs() {
@@ -123,9 +123,11 @@ verify() {
   local n; n=$(grep -c 'echo eth > /sys/class/leds/openvfd/led_on' "$DF/etc/init.d/openvfd" || true)
   [ "$n" = 0 ] || { echo "校验失败：init 仍有无条件点亮"; return 1; }
   [ -f "$DF/usr/sbin/openvfd-linkd" ] || { echo "校验失败：缺 openvfd-linkd"; return 1; }
+  grep -q 'mirrors.ustc.edu.cn' "$DF/etc/apk/repositories.d/distfeeds.list" \
+    || { echo "校验失败：换源 distfeeds.list 缺失或非镜像"; return 1; }
   grep -qE 'BLANK1="708"' "$A/make-openwrt/openwrt-files/common-files/usr/sbin/openwrt-install-amlogic" \
     || { echo "校验失败：eMMC BLANK1 修复丢失"; return 1; }
-  echo "校验 OK（ip-full/stdbuf、linkd、无无条件点亮、eMMC 修复均在）"
+  echo "校验 OK（ip-full/stdbuf、linkd、无无条件点亮、换源镜像、eMMC 修复均在）"
 }
 
 deliver() {
