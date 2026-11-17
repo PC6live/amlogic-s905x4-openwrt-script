@@ -3,6 +3,8 @@
 # 控制台只显示阶段与进度；完整输出写入日志（每次运行覆盖）。
 # 用法：普通用户运行 ./scripts/build-firmware.sh   （内核编译禁止 root；
 #       imagebuilder/remake 内部用免密 sudo）。日志默认 ../build-firmware.log。
+# 增量：--from N 从第 N 阶段续跑（之前阶段须已有产物）；--skip "1 2 3" 跳过指定阶段。
+#       亦可用环境变量 FROM_STAGE / SKIP_STAGES。例：只改了内核 → --skip 5（rootfs 不变，仍重打包）。
 set -u -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,6 +23,20 @@ TOTAL=8; STAGE=0; DEST=""; MD5=""
 
 die() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 
+# ---- 增量开关：--from N 续跑 / --skip "a b c" 跳过（亦支持同名环境变量）----
+FROM_STAGE="${FROM_STAGE:-1}"
+SKIP_STAGES="${SKIP_STAGES:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --from) FROM_STAGE="${2:-}"; shift 2;;
+    --skip) SKIP_STAGES="${2:-}"; shift 2;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0;;
+    *) die "未知参数：$1（支持 --from N / --skip \"1 2 3\"）";;
+  esac
+done
+case "$FROM_STAGE" in ''|*[!0-9]*) die "--from 需为 1..$TOTAL 的整数";; esac
+[ "$FROM_STAGE" -ge 1 ] && [ "$FROM_STAGE" -le "$TOTAL" ] || die "--from 超出范围 1..$TOTAL"
+
 # ---- 预检 ----
 [ "$(id -u)" -eq 0 ] && die "请用普通用户运行（内核编译禁止 root）。"
 sudo -n true 2>/dev/null || die "需要免密 sudo（imagebuilder/remake 阶段用）。"
@@ -35,11 +51,17 @@ done
 } >> "$LOG"
 printf '\033[1mS905X4 固件一键构建\033[0m  内核 %s（含 thermal）+ ip-full\n' "$KVER"
 printf '完整日志: %s\n' "$LOG"
+[ "$FROM_STAGE" != 1 ] && printf '续跑: 从阶段 %s 开始（之前阶段须已有产物）\n' "$FROM_STAGE"
+[ -n "$SKIP_STAGES" ] && printf '跳过阶段: %s\n' "$SKIP_STAGES"
 
 # ---- 阶段执行器：后台跑函数，输出进日志，控制台单行进度 ----
 run_step() {
   local name="$1" fn="$2" t0=$SECONDS rc
   STAGE=$((STAGE+1))
+  if [ "$STAGE" -lt "$FROM_STAGE" ] || printf ' %s ' "$SKIP_STAGES" | grep -q " $STAGE "; then
+    printf '\n\033[1;33m[%d/%d] %s — ⊘ 跳过\033[0m\n' "$STAGE" "$TOTAL" "$name" | tee -a "$LOG"
+    return 0
+  fi
   printf '\n\033[1;36m[%d/%d] %s\033[0m\n' "$STAGE" "$TOTAL" "$name" | tee -a "$LOG"
   ( set -e; "$fn" ) >> "$LOG" 2>&1 &
   local pid=$! fr='|/-\' i=0 idx n
@@ -108,12 +130,15 @@ sync_overlay() {
 
 rebuild_rootfs() {
   cd "$A"
+  # 定制补丁会把 imagebuilder.sh 模式降为 644，而其内部有 [[ -x $0 ]] 自检，先恢复可执行位。
+  chmod +x ./config/imagebuilder/imagebuilder.sh
   sudo -n env "${PROXY[@]}" ./config/imagebuilder/imagebuilder.sh openwrt:25.12.6
   sudo -n cp -f "$A/output/openwrt-25.12.6-armsr-armv8-generic-rootfs.tar.gz" "$A/openwrt-armsr/"
 }
 
 package() {
   cd "$A"
+  chmod +x ./remake
   sudo -n env "${PROXY[@]}" ./remake -b s905x4 -k "$KVER" -a false
 }
 

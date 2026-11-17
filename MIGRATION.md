@@ -58,6 +58,8 @@
 imagebuilder 重建 rootfs → remake 打包 → 离线校验 → 交付 Downloads）。控制台只显示阶段与进度，
 完整输出写入工作区 `build-firmware.log`（每次启动覆盖）；失败时打印日志末尾 25 行。
 路径由脚本自身位置推导，无需手填。可用 `IB_MIRROR` 指定镜像、`BUILD_LOG` 改日志路径。
+增量：`--from N` 从第 N 阶段续跑（之前阶段须已有产物）、`--skip "1 2 3"` 跳过指定阶段；
+例如只改了内核而 rootfs 不变用 `--skip 5`，失败修复后从某阶段续跑用 `--from 5`。
 
 ### 手动步骤（参考 / 排错用）
 
