@@ -24,3 +24,10 @@ System.map
 # Editor
 *.swp
 *~
+
+# 依赖树（本机可再生，不入库）
+deps/
+
+# 构建日志与交付状态
+build-firmware.log
+build-firmware.log.deliver

@@ -2,7 +2,7 @@
 # 一键构建 S905X4 OpenWrt 固件（同源 6.12.112 内核 + ophub 打包）。
 # 控制台只显示阶段与进度；完整输出写入日志（每次运行覆盖）。
 # 用法：普通用户运行 ./scripts/build-firmware.sh   （内核编译禁止 root；
-#       imagebuilder/remake 内部用免密 sudo）。日志默认 ../build-firmware.log。
+#       imagebuilder/remake 内部用免密 sudo）。日志默认 <仓库>/build-firmware.log。
 # 增量：--from N 从第 N 阶段续跑（之前阶段须已有产物）；--skip "1 2 3" 跳过指定阶段。
 #       亦可用环境变量 FROM_STAGE / SKIP_STAGES。例：只改了内核 → --skip 5（rootfs 不变，仍重打包）。
 # 选源：--probe-mirror 只测速选源并缓存（/tmp/s905x4-ib-mirror），不构建；不加则由缓存复用或首次自动测速。
@@ -10,14 +10,14 @@ set -u -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 R="$(dirname "$SCRIPT_DIR")"          # 仓库根
-W="$(dirname "$R")"                    # 工作区根
+D="$R/deps"                            # 依赖目录（git 忽略，可再生）
 
-TC="$W/toolchains/openwrt-25.12.6-armsr-armv8/openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64/toolchain-aarch64_generic_gcc-14.3.0_musl"
-K="$W/openwrt-25.12.6-src/build_dir/target-aarch64_generic_musl/linux-armsr_armv8/linux-6.12.112"
-A="$W/amlogic-s9xxx-openwrt"
+TC="$D/toolchains/openwrt-25.12.6-armsr-armv8/openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64/toolchain-aarch64_generic_gcc-14.3.0_musl"
+K="$D/openwrt-25.12.6-src/build_dir/target-aarch64_generic_musl/linux-armsr_armv8/linux-6.12.112"
+A="$D/amlogic-s9xxx-openwrt"
 KS="$A/make-openwrt/kernel/stable/6.12.112"
 DF="$A/make-openwrt/openwrt-files/different-files/s905x4/rootfs"
-LOG="${BUILD_LOG:-$W/build-firmware.log}"
+LOG="${BUILD_LOG:-$R/build-firmware.log}"
 STATE="${LOG}.deliver"   # deliver 在子 shell 跑，DEST/MD5 经此文件回传父 shell
 # 不写死代理：透传调用者 shell 里已有的代理与 IB_MIRROR（sudo 默认会清空环境）。
 SUDO_ENV=(--preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,IB_MIRROR)
@@ -135,7 +135,7 @@ done
 : > "$STATE"
 {
   echo "==== build-firmware $(date '+%F %T') ===="
-  echo "R=$R" echo "W=$W" echo "K=$K" echo "LOG=$LOG"
+  echo "R=$R" echo "D=$D" echo "K=$K" echo "LOG=$LOG"
 } >> "$LOG"
 printf '\033[1mS905X4 固件一键构建\033[0m  内核 %s（含 thermal）+ ip-full\n' "$KVER"
 printf '完整日志: %s\n' "$LOG"
@@ -181,7 +181,7 @@ run_step() {
 # 把仓库 patches-6.12.112 同步成 OpenWrt 的 900-*.patch；OpenWrt 只在 prepare 时应用，
 # 所以补丁有更新必须重新 prepare 内核树，否则改动不生效（这里只报警，不擅自清理内核树）。
 stage_patches() {
-  local pd="$W/openwrt-25.12.6-src/target/linux/armsr/patches-6.12" f t changed=0
+  local pd="$D/openwrt-25.12.6-src/target/linux/armsr/patches-6.12" f t changed=0
   mkdir -p "$pd"
   for f in "$R"/patches-6.12.112/*.patch; do
     t="$pd/900-$(basename "$f")"
