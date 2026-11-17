@@ -87,7 +87,24 @@ run_step() {
 }
 
 # ---- 各阶段 ----
+# 把仓库 patches-6.12.112 同步成 OpenWrt 的 900-*.patch；OpenWrt 只在 prepare 时应用，
+# 所以补丁有更新必须重新 prepare 内核树，否则改动不生效（这里只报警，不擅自清理内核树）。
+stage_patches() {
+  local pd="$W/openwrt-25.12.6-src/target/linux/armsr/patches-6.12" f t changed=0
+  mkdir -p "$pd"
+  for f in "$R"/patches-6.12.112/*.patch; do
+    t="$pd/900-$(basename "$f")"
+    cmp -s "$f" "$t" && continue
+    cp -f "$f" "$t"; changed=1; echo "  更新 $(basename "$t")"
+  done
+  if [ "$changed" -eq 1 ] && [ -d "$K" ]; then
+    echo "  ⚠ 补丁已更新但内核树已 prepare；需先 make -C \$K target/linux/clean 再重编才生效"
+  fi
+  [ "$changed" -eq 0 ] && echo "  补丁已是最新"
+}
+
 build_kernel() {
+  stage_patches
   cp "$R/config/kernel-openwrt-$KVER.config" "$K/.config"
   cd "$K"
   env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" STAGING_DIR="$TC" \
