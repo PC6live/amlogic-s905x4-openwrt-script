@@ -21,7 +21,7 @@ index cddc274..1941b1e 100644
  # CONFIG_PACKAGE_luci-i18n-firewall-ar is not set
  # CONFIG_PACKAGE_luci-i18n-firewall-bg is not set
 diff --git a/config/imagebuilder/imagebuilder.sh b/config/imagebuilder/imagebuilder.sh
-index ecec54d..eba5be1 100755
+index ecec54d..31ce0f4 100755
 --- a/config/imagebuilder/imagebuilder.sh
 +++ b/config/imagebuilder/imagebuilder.sh
 @@ -68,12 +68,16 @@ download_imagebuilder() {
@@ -62,23 +62,63 @@ index ecec54d..eba5be1 100755
  
      sync && sleep 3
      echo -e "${INFO} [ ${imagebuilder_path} ] directory contents: \n$(ls -lh . 2>/dev/null)"
-@@ -122,16 +134,41 @@ custom_packages() {
+@@ -122,16 +134,103 @@ custom_packages() {
      cd packages
  
      # Download luci-app-amlogic
-+    # GitHub 直连在国内网络不稳定：先直连，失败自动切换加速镜像（免代理），带重试与完整性校验，失败即报错
-+    gh_mirrors=("" "https://ghfast.top/" "https://ghproxy.net/")
-+    gh_fetch() { # $1=url  $2=输出文件名（缺省则输出到 stdout）
-+        local url="$1" out="$2" prefix i rc
-+        for prefix in "${gh_mirrors[@]}"; do
-+            for i in 1 2; do
-+                if [[ -n "${out}" ]]; then
-+                    curl -fsSL --connect-timeout 15 -o "${out}" "${prefix}${url}" && rc=0 || rc=1
-+                else
-+                    curl -fsSL --connect-timeout 15 "${prefix}${url}" && rc=0 || rc=1
-+                fi
-+                [[ "${rc}" -eq "0" ]] && return 0
++    # 通道策略：
++    #   1) 环境里存在 http(s)_proxy 时只直连 GitHub（代理已解决可达性，加速镜像反而绕远）；
++    #   2) 否则优先用缓存通道（/tmp/s905x4-gh-mirror），无缓存则测速选最快；
++    #   3) 每个文件下载失败自动回退其余通道，并做 gzip 完整性校验。
++    gh_direct_only=0
++    if [[ -n "${https_proxy:-}${http_proxy:-}${HTTPS_PROXY:-}${HTTP_PROXY:-}" ]]; then
++        gh_direct_only=1
++        echo -e "${INFO} GitHub: proxy detected, using direct connection only."
++    fi
++
++    gh_cache="${TMPDIR:-/tmp}/s905x4-gh-mirror"
++    gh_prefixes=()
++    if [[ "${gh_direct_only}" -eq "1" ]]; then
++        gh_prefixes=("")
++    else
++        if [[ -s "${gh_cache}" ]]; then
++            gh_pref="$(cat "${gh_cache}")"
++            [[ "${gh_pref}" == "direct" ]] && gh_pref=""
++            gh_prefixes=("${gh_pref}")
++            echo -e "${INFO} GitHub: cached channel [ ${gh_pref:-direct} ]."
++        fi
++        for gh_pref in "" "https://gh-proxy.com/" "https://ghfast.top/" "https://ghproxy.net/"; do
++            [[ "${#gh_prefixes[@]}" -gt "0" && "${gh_prefixes[0]}" == "${gh_pref}" ]] && continue
++            gh_prefixes+=("${gh_pref}")
++        done
++    fi
++
++    gh_get() { # $1=url → stdout（用于 API JSON）
++        local url="$1" prefix attempt
++        for prefix in "${gh_prefixes[@]}"; do
++            for attempt in 1 2; do
++                curl -fsSL --connect-timeout 8 --max-time 120 "${prefix}${url}" && return 0
 +                sleep 1
++            done
++        done
++        return 1
++    }
++    gh_download() { # $1=url $2=输出文件名；用 Content-Length 校验完整性
++        local url="$1" out="$2" prefix attempt rc hdr got len
++        for prefix in "${gh_prefixes[@]}"; do
++            for attempt in 1 2; do
++                hdr="$(mktemp)"
++                got=$(curl -fsSL --connect-timeout 8 --max-time 300 -D "${hdr}" -o "${out}" \
++                      -w '%{size_download}' "${prefix}${url}") && rc=0 || rc=1
++                len=$(sed -n 's/^[Cc]ontent-[Ll]ength: *\([0-9]*\).*/\1/p' "${hdr}" | tail -1)
++                rm -f "${hdr}"
++                [[ "${rc}" -eq "0" && -s "${out}" ]] || continue
++                # 注意：.apk 是 apk-tools v3 格式，不是 gzip，不能用 gzip -t 校验。
++                if [[ -z "${len}" || "${got}" == "${len}" ]]; then
++                    echo -e "${INFO} GitHub: fetched via [ ${prefix:-direct} ] (${got} bytes)."
++                    return 0
++                fi
++                echo -e "${WARNING} GitHub: size mismatch via [ ${prefix:-direct} ] (${got}/${len}), retrying."
 +            done
 +        done
 +        return 1
@@ -87,29 +127,51 @@ index ecec54d..eba5be1 100755
      amlogic_api="https://api.github.com/repos/ophub/luci-app-amlogic/releases"
      # Get the latest release version
 -    amlogic_plugin_latest_version="$(curl -s ${amlogic_api} | grep -oP '(?<="tag_name": ")[^"]+' | grep "\-js$" | sort -Vur | head -n1)"
-+    amlogic_api_json="$(gh_fetch "${amlogic_api}")"
++    amlogic_api_json="$(gh_get "${amlogic_api}")"
 +    [[ -n "${amlogic_api_json}" ]] || error_msg "Failed to fetch luci-app-amlogic release list (GitHub and all mirrors unreachable)."
 +    amlogic_plugin_latest_version="$(echo "${amlogic_api_json}" | grep -oP '(?<="tag_name": ")[^"]+' | grep "\-js$" | sort -Vur | head -n1)"
      # Get the download URLs for the latest release assets (ipk or apk files)
 -    amlogic_plugin_list=($(curl -s ${amlogic_api} | grep "browser_download_url" | grep -oE "https.*/${amlogic_plugin_latest_version}/.*\.(ipk|apk)"))
 +    amlogic_plugin_list=($(echo "${amlogic_api_json}" | grep "browser_download_url" | grep -oE "https.*/${amlogic_plugin_latest_version}/.*\.(ipk|apk)"))
++
++    # 无缓存且非代理模式：按实际资产测速，选最快的可用通道并缓存（并行测速会互相抢带宽，故顺序测）
++    if [[ "${gh_direct_only}" -eq "0" && ! -s "${gh_cache}" && "${#amlogic_plugin_list[@]}" -gt "0" ]]; then
++        gh_best="" ; gh_bestspd=0
++        for gh_pref in "${gh_prefixes[@]}"; do
++            gh_out="$(curl -sSL -o /dev/null -w '%{http_code} %{speed_download}' --connect-timeout 8 --max-time 25 \
++                      -r 0-1048575 "${gh_pref}${amlogic_plugin_list[0]}" 2>/dev/null)" || gh_out="ERR 0"
++            gh_code="${gh_out%% *}" ; gh_spd="${gh_out##* }"
++            [[ "${gh_code}" == "200" || "${gh_code}" == "206" ]] || { echo -e "${INFO} GitHub channel [ ${gh_pref:-direct} ] unavailable."; continue; }
++            echo -e "${INFO} GitHub channel [ ${gh_pref:-direct} ]: $(awk -v s="${gh_spd}" 'BEGIN{printf "%.0f", s/1024}') KB/s"
++            awk -v a="${gh_spd}" -v b="${gh_bestspd}" 'BEGIN{exit !(a>b)}' && { gh_best="${gh_pref}"; gh_bestspd="${gh_spd}"; }
++        done
++        if [[ -n "${gh_bestspd}" && "${gh_bestspd}" != "0" ]]; then
++            echo "${gh_best:-direct}" >"${gh_cache}"
++            gh_prefixes=("${gh_best}")
++            for gh_pref in "" "https://gh-proxy.com/" "https://ghfast.top/" "https://ghproxy.net/"; do
++                [[ "${gh_pref}" == "${gh_best}" ]] && continue
++                gh_prefixes+=("${gh_pref}")
++            done
++            echo -e "${INFO} GitHub: using channel [ ${gh_best:-direct} ] (cached to ${gh_cache})."
++        fi
++    fi
  
 -    # Download the latest release assets
-+    # Download the latest release assets（完整性校验：非空且为合法 gzip）
++    # Download the latest release assets（完整性由 Content-Length 校验，见 gh_download）
      for plugin_url in "${amlogic_plugin_list[@]}"; do
 -        curl -fsSOJL "${plugin_url}"
 -        [[ "${?}" -eq "0" ]] && echo -e "${INFO} The [ ${plugin_url} ] is downloaded successfully."
 +        plugin_file="${plugin_url##*/}"
-+        if gh_fetch "${plugin_url}" "${plugin_file}" && [[ -s "${plugin_file}" ]] && gzip -t "${plugin_file}" 2>/dev/null; then
++        if gh_download "${plugin_url}" "${plugin_file}"; then
 +            echo -e "${INFO} The [ ${plugin_url} ] is downloaded successfully."
 +        else
 +            rm -f "${plugin_file}"
-+            error_msg "Failed to download [ ${plugin_url} ] (all channels failed or file corrupted)."
++            error_msg "Failed to download [ ${plugin_url} ] (all channels failed or size mismatch)."
 +        fi
      done
  
      # Download other luci-app-xxx
-@@ -202,13 +239,13 @@ rebuild_firmware() {
+@@ -202,13 +301,13 @@ rebuild_firmware() {
      # Selecting default packages, lib, theme, app and i18n, etc.
      my_packages="\
          acpid attr base-files bash bc blkid block-mount blockd bsdtar btrfs-progs busybox bzip2 \
