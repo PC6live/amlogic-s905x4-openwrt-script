@@ -80,7 +80,7 @@ Prerequisites:
 - Prebuilt toolchain
   `openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst`
   from <https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/>,
-  extracted under `toolchains/`; prefix `aarch64-openwrt-linux-musl-`.
+  extracted under `deps/toolchains/`; prefix `aarch64-openwrt-linux-musl-`.
 
 **Config — two methods:**
 
