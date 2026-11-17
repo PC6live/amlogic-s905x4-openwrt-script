@@ -124,14 +124,15 @@ sudo env http_proxy=http://172.20.32.1:7897 https_proxy=http://172.20.32.1:7897 
 - **thermal**：SC2 的 trim_info **不在 ao-secure**，主线 g12a 驱动硬读 `sec_AO+0x128` 读错寄存器
   （CPU probe `ver=0x32` → `-EINVAL`）。**0007 补丁**（backport Heiner Kallweit，via minimyth2 1752）
   让驱动优先读 dtsi 第二段 reg（cpu_temp `0x10328`、ddr_temp `0x10370`）直取 trim_info，无第二段才回退
-  ao-secure；dtsi 第二段 reg 已在，无需改 DT。**CPU 温度/DDR 换源后读数待实机复测**。
+  ao-secure；dtsi 第二段 reg 已在，无需改 DT。**已实机验证（#6）**：cpu-thermal idle 40°C→负载 51°C→回落，
+  ddr-thermal 换源后正常（42→53→46°C），dmesg 无 probe 报错。
 - `kmod-sched-bpf` 在 6.12 feed 不存在（主线移除 sch_bpf）；daed BTF 由内核内置提供。
 
 ## 7. 当前状态 / 待办
 
 - 最新固件经一键脚本构建并交付 Downloads：含 thermal DT（已编译）、`ip-full`+`coreutils-stdbuf`、
   LED 网络图标事件驱动（`openvfd-linkd`）、apk 换源 USTC。早期固件 **USB 启动到 OpenWrt 已串口实证**（#5）；
-  本固件尚未上机验证。
+  **#6 已上机：CPU/DDR thermal 负载测试通过、cpufreq 正常**（0007 补丁修复 CPU trim 读取）。
 - 构建已收敛为一键脚本 `scripts/build-firmware.sh`（见 §3，支持 `--from`/`--skip` 增量）。
 - 项目仓库本地 commit；**push 暂停**，由用户决定。
 
