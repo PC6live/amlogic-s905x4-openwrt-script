@@ -127,10 +127,13 @@ staging() {
 }
 
 sync_overlay() {
-  mkdir -p "$DF"
-  # openwrt-install-amlogic 以 common-files 版为准（含 eMMC 修复），不从板级 overlay 覆盖。
-  ( cd "$R/board/s905x4/rootfs" && tar --exclude='./usr/sbin/openwrt-install-amlogic' -cf - . ) | ( cd "$DF" && tar -xf - )
-  echo "已同步板级 overlay -> $DF（含换源 distfeeds.list、dhcp/network、openvfd、diy.conf）"
+  local bfs="${DF%/rootfs}/bootfs"
+  mkdir -p "$DF" "$bfs"
+  # board/s905x4 是唯一真源，全量覆盖 remake 从上游仓库下载的资源（含 eMMC 定制的
+  # openwrt-install-amlogic、bootfs 的 box-config/boot.scr），避免新机器上丢定制。
+  ( cd "$R/board/s905x4/rootfs" && tar -cf - . ) | ( cd "$DF" && tar -xf - )
+  ( cd "$R/board/s905x4/bootfs" && tar -cf - . ) | ( cd "$bfs" && tar -xf - )
+  echo "已同步板级 overlay -> $DF + $bfs（distfeeds 换源、dhcp/network、openvfd、diy.conf、eMMC 安装脚本、bootfs）"
 }
 
 rebuild_rootfs() {
