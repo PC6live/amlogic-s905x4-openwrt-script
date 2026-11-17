@@ -20,9 +20,36 @@ LOG="${BUILD_LOG:-$W/build-firmware.log}"
 STATE="${LOG}.deliver"   # deliver 在子 shell 跑，DEST/MD5 经此文件回传父 shell
 # 不写死代理：透传调用者 shell 里已有的代理与 IB_MIRROR（sudo 默认会清空环境）。
 SUDO_ENV=(--preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,IB_MIRROR)
-# 构建期默认走中科大镜像（官方直连慢/不稳）；可用 IB_MIRROR 覆盖，或设为 https://downloads.openwrt.org 直连。
-export IB_MIRROR="${IB_MIRROR:-https://mirrors.ustc.edu.cn/openwrt}"
 KVER=6.12.112
+# ImageBuilder 源：默认自动探测（速度优先）。USTC 对 IB 返回 403、阿里云 404，已排除。
+# 可用 IB_MIRROR=... 显式指定，跳过探测。
+IB_VER=25.12.6
+IB_MIRROR_CANDIDATES=(
+  https://mirror.sjtu.edu.cn/openwrt
+  https://mirrors.tuna.tsinghua.edu.cn/openwrt
+  https://downloads.openwrt.org
+)
+pick_mirror() {
+  local ib="releases/${IB_VER}/targets/armsr/armv8/openwrt-imagebuilder-${IB_VER}-armsr-armv8.Linux-x86_64.tar.zst"
+  local m out code spd best="" bestspd=0
+  for m in "${IB_MIRROR_CANDIDATES[@]}"; do
+    out=$(curl -sSL -o /dev/null -w '%{http_code} %{speed_download}' \
+          --connect-timeout 6 --max-time 20 -r 0-1048575 "$m/$ib" 2>/dev/null) || out="ERR 0"
+    code=${out%% *}; spd=${out##* }
+    printf '  源探测 %-32s HTTP %-4s %s KB/s\n' "${m#https://}" "$code" "$(( ${spd%.*} / 1024 ))" >&2
+    case "$code" in 200|206) ;; *) continue;; esac
+    awk -v a="$spd" -v b="$bestspd" 'BEGIN{exit !(a>b)}' && { best="$m"; bestspd="$spd"; }
+  done
+  [ -n "$best" ] || return 1
+  echo "$best"
+}
+if [ -z "${IB_MIRROR:-}" ]; then
+  IB_MIRROR="$(pick_mirror)" || die "所有 ImageBuilder 源均不可用，请用 IB_MIRROR=... 指定。"
+  printf 'ImageBuilder 源: %s（自动探测，速度优先）\n' "$IB_MIRROR"
+else
+  printf 'ImageBuilder 源: %s（IB_MIRROR 指定）\n' "$IB_MIRROR"
+fi
+export IB_MIRROR
 TOTAL=9; STAGE=0; DEST=""; MD5=""; SECONDS=0
 
 die() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
