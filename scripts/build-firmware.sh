@@ -13,7 +13,8 @@ R="$(dirname "$SCRIPT_DIR")"          # 仓库根
 D="$R/deps"                            # 依赖目录（git 忽略，可再生）
 
 TC="$D/toolchains/openwrt-25.12.6-armsr-armv8/openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64/toolchain-aarch64_generic_gcc-14.3.0_musl"
-K="$D/openwrt-25.12.6-src/build_dir/target-aarch64_generic_musl/linux-armsr_armv8/linux-6.12.112"
+SRC="$D/openwrt-25.12.6-src"
+K="$SRC/build_dir/target-aarch64_generic_musl/linux-armsr_armv8/linux-6.12.112"
 A="$D/amlogic-s9xxx-openwrt"
 KS="$A/make-openwrt/kernel/stable/6.12.112"
 DF="$A/make-openwrt/openwrt-files/different-files/s905x4/rootfs"
@@ -124,11 +125,78 @@ if [ "$PROBE_MIRROR" -eq 1 ]; then
 fi
 select_mirror
 
+# ---- 依赖自举函数（需在被调用前定义）----
+stage_patches() {
+  local pd="$SRC/target/linux/armsr/patches-6.12" f t changed=0
+  mkdir -p "$pd"
+  for f in "$R"/patches-6.12.112/*.patch; do
+    t="$pd/900-$(basename "$f")"
+    cmp -s "$f" "$t" && continue
+    cp -f "$f" "$t"; changed=1; echo "  更新 $(basename "$t")"
+  done
+  if [ "$changed" -eq 1 ] && [ -d "$K" ]; then
+    echo "  ⚠ 补丁已更新但内核树已 prepare；需先 make -C \$K target/linux/clean 再重编才生效"
+  fi
+  [ "$changed" -eq 0 ] && echo "  补丁已是最新"
+}
+
+# 依赖自举：toolchain / OpenWrt 源码 + 内核树 / ophub 克隆，缺什么补什么
+ensure_deps() {
+  local tcdir="$D/toolchains/openwrt-25.12.6-armsr-armv8"
+  local tctar="openwrt-toolchain-$IB_VER-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+
+  if [ ! -x "$TC/bin/aarch64-openwrt-linux-musl-gcc" ]; then
+    echo "  [deps] 下载 toolchain：$IB_MIRROR/releases/$IB_VER/targets/armsr/armv8/$tctar"
+    mkdir -p "$tcdir"
+    curl -fL --connect-timeout 15 --retry 3 -o "$tcdir/$tctar" \
+      "$IB_MIRROR/releases/$IB_VER/targets/armsr/armv8/$tctar" || die "toolchain 下载失败"
+    if tar --help 2>/dev/null | grep -q -- --zstd; then
+      tar -xf "$tcdir/$tctar" -C "$tcdir" --zstd
+    else
+      zstd -dc "$tcdir/$tctar" | tar -xf - -C "$tcdir"
+    fi
+    echo "  [deps] toolchain 就绪"
+  fi
+
+  if [ ! -f "$SRC/Makefile" ]; then
+    echo "  [deps] 克隆 OpenWrt v$IB_VER（浅克隆）"
+    git clone --depth 1 --branch "v$IB_VER" https://github.com/openwrt/openwrt.git "$SRC" \
+      || die "OpenWrt 源码克隆失败"
+  fi
+
+  if [ ! -d "$K" ]; then
+    echo "  [deps] 首次准备内核树（defconfig + tools/install + target/linux/prepare，约 5-15 分钟）"
+    cp -f "$R/config/openwrt-$IB_VER-armsr-armv8.config" "$SRC/.config"
+    ( cd "$SRC" && make -j"$(nproc)" defconfig ) || die "defconfig 失败"
+    stage_patches
+    ( cd "$SRC" && make -j"$(nproc)" tools/install ) || die "make tools/install 失败"
+    ( cd "$SRC" && make -j"$(nproc)" target/linux/prepare ) || die "target/linux/prepare 失败"
+    echo "  [deps] 内核树就绪：$K"
+  fi
+
+  if [ ! -d "$A/.git" ]; then
+    echo "  [deps] 克隆 ophub/amlogic-s9xxx-openwrt 并应用 board/ophub-customization.patch"
+    git clone --depth 1 https://github.com/ophub/amlogic-s9xxx-openwrt.git "$A" \
+      || die "ophub 克隆失败"
+    git -C "$A" apply --whitespace=nowarn "$R/board/ophub-customization.patch" \
+      || die "ophub 定制补丁应用失败"
+    chmod +x "$A/remake" 2>/dev/null || true
+  fi
+  mkdir -p "$DF" "$(dirname "$KS")"
+}
+
 # ---- 预检 ----
 [ "$(id -u)" -eq 0 ] && die "请用普通用户运行（内核编译禁止 root）。"
 sudo -n true 2>/dev/null || die "需要免密 sudo（imagebuilder/remake 阶段用）。"
-for d in "$TC/bin" "$K" "$A" "$KS" "$DF"; do
-  [ -d "$d" ] || die "缺少目录：$d（先按 MIGRATION.md 准备依赖）。"
+
+# 依赖自举：缺 toolchain / 源码树 / 内核树 / ophub 克隆时自动补齐（仅首次耗时）
+STAGE_DEPS_START=$SECONDS
+echo '依赖检查…'
+ensure_deps
+[ $((SECONDS - STAGE_DEPS_START)) -ge 3 ] && printf '依赖检查完成（%ds）\n' $((SECONDS - STAGE_DEPS_START))
+
+for d in "$TC/bin" "$K" "$A"; do
+  [ -d "$d" ] || die "缺少目录：$d（依赖准备失败，见 MIGRATION.md §1）"
 done
 
 : > "$LOG"
@@ -180,20 +248,6 @@ run_step() {
 # ---- 各阶段 ----
 # 把仓库 patches-6.12.112 同步成 OpenWrt 的 900-*.patch；OpenWrt 只在 prepare 时应用，
 # 所以补丁有更新必须重新 prepare 内核树，否则改动不生效（这里只报警，不擅自清理内核树）。
-stage_patches() {
-  local pd="$D/openwrt-25.12.6-src/target/linux/armsr/patches-6.12" f t changed=0
-  mkdir -p "$pd"
-  for f in "$R"/patches-6.12.112/*.patch; do
-    t="$pd/900-$(basename "$f")"
-    cmp -s "$f" "$t" && continue
-    cp -f "$f" "$t"; changed=1; echo "  更新 $(basename "$t")"
-  done
-  if [ "$changed" -eq 1 ] && [ -d "$K" ]; then
-    echo "  ⚠ 补丁已更新但内核树已 prepare；需先 make -C \$K target/linux/clean 再重编才生效"
-  fi
-  [ "$changed" -eq 0 ] && echo "  补丁已是最新"
-}
-
 build_kernel() {
   stage_patches
   cp "$R/config/kernel-openwrt-$KVER.config" "$K/.config"
