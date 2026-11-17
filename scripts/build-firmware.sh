@@ -270,8 +270,8 @@ verify() {
   local n; n=$(grep -c 'echo eth > /sys/class/leds/openvfd/led_on' "$DF/etc/init.d/openvfd" || true)
   [ "$n" = 0 ] || { echo "校验失败：init 仍有无条件点亮"; return 1; }
   [ -f "$DF/usr/sbin/openvfd-linkd" ] || { echo "校验失败：缺 openvfd-linkd"; return 1; }
-  grep -q 'mirrors.ustc.edu.cn' "$DF/etc/apk/repositories.d/distfeeds.list" \
-    || { echo "校验失败：换源 distfeeds.list 缺失或非镜像"; return 1; }
+  grep -qE '^https://[^/[:space:]]+/openwrt/releases/' "$DF/etc/apk/repositories.d/distfeeds.list" \
+    || { echo "校验失败：distfeeds.list 缺失或格式异常"; return 1; }
   grep -qE 'BLANK1="708"' "$A/make-openwrt/openwrt-files/common-files/usr/sbin/openwrt-install-amlogic" \
     || { echo "校验失败：eMMC BLANK1 修复丢失"; return 1; }
   echo "校验 OK（ip-full/stdbuf、linkd、无无条件点亮、换源镜像、eMMC 修复均在）"

@@ -207,6 +207,22 @@ index 40fdfcb..fd963ec 100644
  # Rockchip RK3588/RK3588S Family
  #-------+----------------------------------------------+---------+-----------------------------------------+-----------------------------+------------------------------------+--------------------------------+-------------------------------------------+----------------------+------------+-------------+----------------+-----------------------------------------------------+--------------------------+----------
  # 1.ID  2.MODEL                                        3.SOC     4.FDTFILE                                 5.TRUST_IMG                   6.MAINLINE_UBOOT                     7.BOOTLOADER_IMG                 8.DESCRIPTION                               9.KERNEL_TAGS          10.PLATFORM  11.FAMILY     12.BOOT_CONF     13.CONTRIBUTORS                                       14.BOARD                   15.BUILD
+diff --git a/make-openwrt/openwrt-files/common-files/usr/bin/cpustat b/make-openwrt/openwrt-files/common-files/usr/bin/cpustat
+index 815b0dc..f121730 100755
+--- a/make-openwrt/openwrt-files/common-files/usr/bin/cpustat
++++ b/make-openwrt/openwrt-files/common-files/usr/bin/cpustat
+@@ -29,7 +29,10 @@ sub get_soc_temp {
+ 
+ sub get_cpu_freq {
+     my $f=shift;
+-    my @fnames=</sys/devices/system/cpu/cpufreq/policy?/cpuinfo_cur_freq>;
++    # 用 scaling_cur_freq（内核记录的目标频率）。cpuinfo_cur_freq 在 cpufreq-dt 上走
++    # clk_get_rate()，偶发返回 24MHz 晶振频率等瞬态值，导致横幅显示 "24 Mhz"。
++    my @fnames=</sys/devices/system/cpu/cpufreq/policy?/scaling_cur_freq>;
++    @fnames=</sys/devices/system/cpu/cpufreq/policy?/cpuinfo_cur_freq> if($#fnames < 0);
+     my $freq_str = "";
+     for (my $i=0; $i < $#fnames + 1; $i++) {
+         my $fname = $fnames[$i];
 diff --git a/remake b/remake
 index 37b10ea..49c02ea 100755
 --- a/remake
