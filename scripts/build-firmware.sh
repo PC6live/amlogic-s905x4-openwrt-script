@@ -17,7 +17,8 @@ A="$W/amlogic-s9xxx-openwrt"
 KS="$A/make-openwrt/kernel/stable/6.12.112"
 DF="$A/make-openwrt/openwrt-files/different-files/s905x4/rootfs"
 LOG="${BUILD_LOG:-$W/build-firmware.log}"
-PROXY=(http_proxy=http://172.20.32.1:7897 https_proxy=http://172.20.32.1:7897)
+# 不写死代理：透传调用者 shell 里已有的代理与 IB_MIRROR（sudo 默认会清空环境）。
+SUDO_ENV=(--preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,IB_MIRROR)
 KVER=6.12.112
 TOTAL=8; STAGE=0; DEST=""; MD5=""
 
@@ -132,14 +133,14 @@ rebuild_rootfs() {
   cd "$A"
   # 定制补丁会把 imagebuilder.sh 模式降为 644，而其内部有 [[ -x $0 ]] 自检，先恢复可执行位。
   chmod +x ./config/imagebuilder/imagebuilder.sh
-  sudo -n env "${PROXY[@]}" ./config/imagebuilder/imagebuilder.sh openwrt:25.12.6
+  sudo -n "${SUDO_ENV[@]}" ./config/imagebuilder/imagebuilder.sh openwrt:25.12.6
   sudo -n cp -f "$A/output/openwrt-25.12.6-armsr-armv8-generic-rootfs.tar.gz" "$A/openwrt-armsr/"
 }
 
 package() {
   cd "$A"
   chmod +x ./remake
-  sudo -n env "${PROXY[@]}" ./remake -b s905x4 -k "$KVER" -a false
+  sudo -n "${SUDO_ENV[@]}" ./remake -b s905x4 -k "$KVER" -a false
 }
 
 verify() {
