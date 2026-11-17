@@ -299,8 +299,11 @@ log_audit() {
       grep -m2 -F -- "$p" "$LOG" | sed 's/^/      /'
     fi
   done
-  grep -qE '\) Installing luci-app-amlogic' "$LOG" \
-    || { bad=1; echo "  ✗ luci-app-amlogic 未安装进 rootfs（GitHub 下载失败，见日志 curl 错误）"; }
+  # 关键包检查看 rootfs 实体（apk 会为每个包写 lib/apk/packages/<name>.list），
+  # 这样跳过阶段 5 时也不会误判。
+  # 注意：不能用 `grep -q`——它命中即退出会让 tar 收到 SIGPIPE，pipefail 下整条管道判失败。
+  tar tzf "$A/openwrt-armsr/"*rootfs.tar.gz 2>/dev/null | grep 'lib/apk/packages/luci-app-amlogic\.list' >/dev/null \
+    || { bad=1; echo "  ✗ rootfs 缺 luci-app-amlogic（GitHub 下载失败或包未安装）"; }
   if [ "$bad" -eq 0 ]; then
     echo "  ✓ 日志审计通过：无包截断/解包失败，luci-app-amlogic 已安装"
     return 0
