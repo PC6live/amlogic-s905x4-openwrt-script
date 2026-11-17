@@ -132,7 +132,7 @@ sudo env http_proxy=http://172.20.32.1:7897 https_proxy=http://172.20.32.1:7897 
 
 - 最新固件经一键脚本构建并交付 Downloads：含 thermal DT（已编译）、`ip-full`+`coreutils-stdbuf`、
   LED 网络图标事件驱动（`openvfd-linkd`）、apk 换源 USTC。早期固件 **USB 启动到 OpenWrt 已串口实证**（#5）；
-  **#6 已上机：CPU/DDR thermal 负载测试通过、cpufreq 正常**（0007 补丁修复 CPU trim 读取）。
+  **#6 已上机：CPU/DDR thermal 负载测试通过、cpufreq 正常并实测达 2.004GHz**（0007 补丁修复 CPU trim 读取）。
 - 构建已收敛为一键脚本 `scripts/build-firmware.sh`（见 §3，支持 `--from`/`--skip` 增量）。
 - 项目仓库本地 commit；**push 暂停**，由用户决定。
 
@@ -140,9 +140,10 @@ sudo env http_proxy=http://172.20.32.1:7897 https_proxy=http://172.20.32.1:7897 
 
 1. 启动到 OpenWrt：串口见 `procd: - init -` / `br-lan`，无 `Kernel panic`；`uname -a` 应为 `6.12.112`。
 2. LED 网络图标：不插网线应灭；插拔网线看 eth 图标随 carrier 亮灭（`openvfd-linkd` 生效）。
-3. thermal：`cat /sys/class/thermal/thermal_zone*/temp` 有合理读数（非 0/异常），`ls /sys/class/thermal/`。
+3. thermal：**已验证（#6）** cpu-thermal + ddr-thermal 两 zone 读数合理且随负载变化（0007 修复 CPU trim）。
 4. 官方 kmod ABI：`apk add kmod-<某官方模块>` 后 `modprobe` 成功（vermagic 匹配，无符号 CRC 报错）。
-5. cpufreq：`cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq` 随负载变化。
+5. cpufreq：**已验证（#6）** `schedutil` 随负载升降；默认 `scaling_max_freq=1800000`（1.8GHz），
+   硬件最高 `2004000`（2.004GHz）——临时设 performance+抬 max 后四核均达 2.004GHz，CPU 温度 45→55°C，测后已恢复。
 6. eMMC 冷启动：由用户自行刷写/分区后断电冷启验证（助手不执行设备写入）。
 7. daed：安装并加载 eBPF（BTF 由内核内置提供），透明代理跑通。
 
