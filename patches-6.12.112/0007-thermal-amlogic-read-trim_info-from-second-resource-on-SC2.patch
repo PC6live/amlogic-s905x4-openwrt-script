@@ -48,7 +48,7 @@ Signed-off-by: Heiner Kallweit <hkallweit1@gmail.com>
  	int ret;
  
  	pdata = devm_kzalloc(dev, sizeof(*pdata), GFP_KERNEL);
-@@ -271,11 +276,24 @@
+@@ -271,11 +276,23 @@
  	if (IS_ERR(pdata->clk))
  		return dev_err_probe(dev, PTR_ERR(pdata->clk), "failed to get clock\n");
  
@@ -71,8 +71,7 @@ Signed-off-by: Heiner Kallweit <hkallweit1@gmail.com>
 +		pdata->sec_ao_map = syscon_regmap_lookup_by_phandle
 +			(pdev->dev.of_node, "amlogic,ao-secure");
 +		if (IS_ERR(pdata->sec_ao_map)) {
-+			dev_err(dev, "syscon regmap lookup failed.
-+");
++			dev_err(dev, "syscon regmap lookup failed.\n");
 +			return PTR_ERR(pdata->sec_ao_map);
 +		}
  	}
