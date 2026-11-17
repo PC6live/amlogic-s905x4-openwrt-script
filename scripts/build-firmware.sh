@@ -123,7 +123,7 @@ printf '完整日志: %s\n' "$LOG"
 
 # ---- 阶段执行器：后台跑函数，输出进日志，控制台单行进度 ----
 run_step() {
-  local name="$1" fn="$2" t0=$SECONDS rc
+  local name="$1" fn="$2" kind="${3:-}" t0=$SECONDS rc
   STAGE=$((STAGE+1))
   if [ "$STAGE" -lt "$FROM_STAGE" ] || printf ' %s ' "$SKIP_STAGES" | grep -q " $STAGE "; then
     printf '\n\033[1;33m[%d/%d] %s — ⊘ 跳过\033[0m\n' "$STAGE" "$TOTAL" "$name" | tee -a "$LOG"
@@ -131,10 +131,18 @@ run_step() {
   fi
   printf '\n\033[1;36m[%d/%d] %s\033[0m\n' "$STAGE" "$TOTAL" "$name" | tee -a "$LOG"
   ( set -e; "$fn" ) >> "$LOG" 2>&1 &
-  local pid=$! fr='|/-\' i=0 idx n
+  local pid=$! fr='|/-\' i=0 idx n extra
   while kill -0 "$pid" 2>/dev/null; do
-    idx=$((i % 4)); n=$(wc -l < "$LOG" 2>/dev/null || echo 0)
-    printf '\r  [%s] %s … %ds (log %s 行)   ' "${fr:$idx:1}" "$name" "$((SECONDS-t0))" "$n"
+    idx=$((i % 4)); n=$(wc -l < "$LOG" 2>/dev/null || echo 0); extra=""
+    case "$kind" in
+      pkg)  # rootfs 装包：apk 自带 (N/总数) 计数
+        extra=$(grep -oE '\([0-9]+/[0-9]+\) Installing [^ ]+' "$LOG" 2>/dev/null | tail -1 |
+                sed -E 's#^\(([0-9]+)/([0-9]+)\) Installing (.*)$# | 包 \1/\2 \3#') ;;
+      cc)   # 内核编译：显示当前编译单元
+        extra=$(grep -oE '^  (CC|LD|AR|AS|BTF|VDSOSYM) .*' "$LOG" 2>/dev/null | tail -1 |
+                sed -E 's/^  [A-Z]+ (\[M\] )? */ | /;s/ *$//' ) ;;
+    esac
+    printf '\r\033[K  [%s] %s … %ds%s (log %s 行)   ' "${fr:$idx:1}" "$name" "$((SECONDS-t0))" "$extra" "$n"
     i=$((i+1)); sleep 1
   done
   wait "$pid"; rc=$?
@@ -274,11 +282,11 @@ log_audit() {
   return 1
 }
 
-run_step "内核编译（含 thermal DT）" build_kernel
+run_step "内核编译（含 thermal DT）" build_kernel cc
 run_step "ABI 自检"                  abi_check
 run_step "staging 三件套"            staging
 run_step "同步板级 overlay"          sync_overlay
-run_step "重建 rootfs（ip-full）"    rebuild_rootfs
+run_step "重建 rootfs（ip-full）"    rebuild_rootfs pkg
 run_step "remake 打包固件"           package
 run_step "离线校验"                  verify
 run_step "日志审计"                  log_audit
