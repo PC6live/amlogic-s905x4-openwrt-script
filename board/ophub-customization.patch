@@ -1,7 +1,27 @@
+diff --git a/config/imagebuilder/config b/config/imagebuilder/config
+index cddc274..1941b1e 100644
+--- a/config/imagebuilder/config
++++ b/config/imagebuilder/config
+@@ -36,7 +36,7 @@
+ CONFIG_PACKAGE_luci-app-ddns=y
+ # CONFIG_PACKAGE_luci-app-diag-core is not set
+ # CONFIG_PACKAGE_luci-app-dnscrypt-proxy is not set
+-CONFIG_PACKAGE_luci-app-dockerman=y
++# CONFIG_PACKAGE_luci-app-dockerman is not set
+ # CONFIG_PACKAGE_luci-app-dump1090 is not set
+ # CONFIG_PACKAGE_luci-app-dynapoint is not set
+ # CONFIG_PACKAGE_luci-app-eoip is not set
+@@ -221,7 +221,7 @@ CONFIG_PACKAGE_luci-i18n-ddns-zh-cn=y
+ # CONFIG_PACKAGE_luci-i18n-dockerman-tr is not set
+ # CONFIG_PACKAGE_luci-i18n-dockerman-uk is not set
+ # CONFIG_PACKAGE_luci-i18n-dockerman-vi is not set
+-CONFIG_PACKAGE_luci-i18n-dockerman-zh-cn=y
++# CONFIG_PACKAGE_luci-i18n-dockerman-zh-cn is not set
+ # CONFIG_PACKAGE_luci-i18n-dockerman-zh-tw is not set
+ # CONFIG_PACKAGE_luci-i18n-firewall-ar is not set
+ # CONFIG_PACKAGE_luci-i18n-firewall-bg is not set
 diff --git a/config/imagebuilder/imagebuilder.sh b/config/imagebuilder/imagebuilder.sh
-old mode 100755
-new mode 100644
-index ecec54d..7c5509e
+index ecec54d..eba5be1 100755
 --- a/config/imagebuilder/imagebuilder.sh
 +++ b/config/imagebuilder/imagebuilder.sh
 @@ -68,12 +68,16 @@ download_imagebuilder() {
@@ -25,31 +45,88 @@ index ecec54d..7c5509e
      curl -fsSOL ${download_file}
      [[ "${?}" -eq "0" ]] || error_msg "Failed to download: [ ${download_file} ]"
  
-@@ -104,7 +108,12 @@ adjust_settings() {
+@@ -104,7 +108,15 @@ adjust_settings() {
      fi
  
      # For other files
 -    # ......
 +    # Use package mirror if IB_MIRROR is set
-+    if [[ -n "${IB_MIRROR}" ]] && [[ -f "repositories.conf" ]]; then
-+        sed -i "s|https://downloads.openwrt.org|${IB_MIRROR}|g" repositories.conf
-+        sed -i "s|https://downloads.immortalwrt.org|${IB_MIRROR}|g" repositories.conf
-+        echo -e "${INFO} Package feeds switched to mirror: [ ${IB_MIRROR} ]"
-+    fi
++    # (opkg 时代 IB 为 repositories.conf；apk 时代（25.x+）为 repositories)
++    for repo_file in repositories.conf repositories; do
++        if [[ -n "${IB_MIRROR}" ]] && [[ -f "${repo_file}" ]]; then
++            sed -i "s|https://downloads.openwrt.org|${IB_MIRROR}|g" "${repo_file}"
++            sed -i "s|https://downloads.immortalwrt.org|${IB_MIRROR}|g" "${repo_file}"
++            echo -e "${INFO} Package feeds switched to mirror: [ ${IB_MIRROR} ] in [ ${repo_file} ]"
++        fi
++    done
  
      sync && sleep 3
      echo -e "${INFO} [ ${imagebuilder_path} ] directory contents: \n$(ls -lh . 2>/dev/null)"
-@@ -203,8 +212,8 @@ rebuild_firmware() {
+@@ -122,16 +134,41 @@ custom_packages() {
+     cd packages
+ 
+     # Download luci-app-amlogic
++    # GitHub 直连在国内网络不稳定：先直连，失败自动切换加速镜像（免代理），带重试与完整性校验，失败即报错
++    gh_mirrors=("" "https://ghfast.top/" "https://ghproxy.net/")
++    gh_fetch() { # $1=url  $2=输出文件名（缺省则输出到 stdout）
++        local url="$1" out="$2" prefix i rc
++        for prefix in "${gh_mirrors[@]}"; do
++            for i in 1 2; do
++                if [[ -n "${out}" ]]; then
++                    curl -fsSL --connect-timeout 15 -o "${out}" "${prefix}${url}" && rc=0 || rc=1
++                else
++                    curl -fsSL --connect-timeout 15 "${prefix}${url}" && rc=0 || rc=1
++                fi
++                [[ "${rc}" -eq "0" ]] && return 0
++                sleep 1
++            done
++        done
++        return 1
++    }
++
+     amlogic_api="https://api.github.com/repos/ophub/luci-app-amlogic/releases"
+     # Get the latest release version
+-    amlogic_plugin_latest_version="$(curl -s ${amlogic_api} | grep -oP '(?<="tag_name": ")[^"]+' | grep "\-js$" | sort -Vur | head -n1)"
++    amlogic_api_json="$(gh_fetch "${amlogic_api}")"
++    [[ -n "${amlogic_api_json}" ]] || error_msg "Failed to fetch luci-app-amlogic release list (GitHub and all mirrors unreachable)."
++    amlogic_plugin_latest_version="$(echo "${amlogic_api_json}" | grep -oP '(?<="tag_name": ")[^"]+' | grep "\-js$" | sort -Vur | head -n1)"
+     # Get the download URLs for the latest release assets (ipk or apk files)
+-    amlogic_plugin_list=($(curl -s ${amlogic_api} | grep "browser_download_url" | grep -oE "https.*/${amlogic_plugin_latest_version}/.*\.(ipk|apk)"))
++    amlogic_plugin_list=($(echo "${amlogic_api_json}" | grep "browser_download_url" | grep -oE "https.*/${amlogic_plugin_latest_version}/.*\.(ipk|apk)"))
+ 
+-    # Download the latest release assets
++    # Download the latest release assets（完整性校验：非空且为合法 gzip）
+     for plugin_url in "${amlogic_plugin_list[@]}"; do
+-        curl -fsSOJL "${plugin_url}"
+-        [[ "${?}" -eq "0" ]] && echo -e "${INFO} The [ ${plugin_url} ] is downloaded successfully."
++        plugin_file="${plugin_url##*/}"
++        if gh_fetch "${plugin_url}" "${plugin_file}" && [[ -s "${plugin_file}" ]] && gzip -t "${plugin_file}" 2>/dev/null; then
++            echo -e "${INFO} The [ ${plugin_url} ] is downloaded successfully."
++        else
++            rm -f "${plugin_file}"
++            error_msg "Failed to download [ ${plugin_url} ] (all channels failed or file corrupted)."
++        fi
+     done
+ 
+     # Download other luci-app-xxx
+@@ -202,13 +239,13 @@ rebuild_firmware() {
+     # Selecting default packages, lib, theme, app and i18n, etc.
      my_packages="\
          acpid attr base-files bash bc blkid block-mount blockd bsdtar btrfs-progs busybox bzip2 \
-         cgi-io chattr comgt comgt-ncm containerd coremark coreutils coreutils-base64 coreutils-nohup \
+-        cgi-io chattr comgt comgt-ncm containerd coremark coreutils coreutils-base64 coreutils-nohup \
 -        coreutils-truncate curl docker docker-compose dockerd dosfstools dumpe2fs e2freefrag e2fsprogs \
 -        exfat-mkfs f2fs-tools f2fsck fdisk gawk getopt git gzip hostapd-common iconv iw iwinfo jq \
-+        coreutils-stdbuf coreutils-truncate curl docker docker-compose dockerd dosfstools dumpe2fs e2freefrag e2fsprogs \
++        cgi-io chattr comgt comgt-ncm coremark coreutils coreutils-base64 coreutils-nohup \
++        coreutils-stdbuf coreutils-truncate curl dosfstools dumpe2fs e2freefrag e2fsprogs \
 +        exfat-mkfs f2fs-tools f2fsck fdisk gawk getopt git gzip hostapd-common iconv ip-full iw iwinfo jq \
          jshn kmod-brcmfmac kmod-brcmutil kmod-cfg80211 kmod-mac80211 libjson-script liblucihttp \
          liblucihttp-lua losetup lsattr lsblk lscpu mkf2fs mount-utils openssl-util parted \
          perl-http-date perlbase-file perlbase-getopt perlbase-time perlbase-unicode perlbase-utf8 \
+-        pigz ppp ppp-mod-pppoe pv rename resize2fs runc tar tini ttyd tune2fs \
++        pigz ppp ppp-mod-pppoe pv rename resize2fs tar ttyd tune2fs \
+         uclient-fetch uhttpd uhttpd-mod-ubus unzip uqmi usb-modeswitch uuidgen wget-ssl whereis \
+         which wpad-mesh-openssl wwan xfs-fsck xfs-mkfs xz xz-utils ziptool zoneinfo-asia zoneinfo-core zstd \
+         \
 diff --git a/make-openwrt/openwrt-files/common-files/etc/model_database.conf b/make-openwrt/openwrt-files/common-files/etc/model_database.conf
 index 40fdfcb..fd963ec 100644
 --- a/make-openwrt/openwrt-files/common-files/etc/model_database.conf
