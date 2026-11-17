@@ -19,6 +19,8 @@ DF="$A/make-openwrt/openwrt-files/different-files/s905x4/rootfs"
 LOG="${BUILD_LOG:-$W/build-firmware.log}"
 # 不写死代理：透传调用者 shell 里已有的代理与 IB_MIRROR（sudo 默认会清空环境）。
 SUDO_ENV=(--preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,IB_MIRROR)
+# 构建期默认走中科大镜像（官方直连慢/不稳）；可用 IB_MIRROR 覆盖，或设为 https://downloads.openwrt.org 直连。
+export IB_MIRROR="${IB_MIRROR:-https://mirrors.ustc.edu.cn/openwrt}"
 KVER=6.12.112
 TOTAL=8; STAGE=0; DEST=""; MD5=""
 
