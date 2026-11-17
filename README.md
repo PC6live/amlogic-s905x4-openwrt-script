@@ -9,7 +9,11 @@ official patch queue + official build config) plus forward-ported vendor SC2
 support. The kernel version is kept in sync with the OpenWrt release in use;
 each maintained series has its own patch directory and full config in this repo.
 **eBPF is enabled** (native BTF, BPF syscall/JIT/maps) for transparent-proxy and
-tracing workloads.
+tracing workloads. The proxy target is **honk** (daeuniverse's eBPF engine) with
+its bundled **doona** web panel — the successor to the now-archived `daed`; see
+<https://daeuniverse.org/zh-CN/openwrt/> and `MIGRATION.md` §7. Because this
+kernel ships native BTF (`/sys/kernel/btf/vmlinux`), honk needs no `vmlinux-btf`
+package (omit the daeuniverse kmods feed line; packages line only).
 
 > Terminology: this is **our own mainline kernel + forward-ported vendor patches**.
 > SC2 support is forward-ported from the vendor-derived `lss717/linux-6.6` tree;

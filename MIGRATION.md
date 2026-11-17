@@ -1,4 +1,4 @@
-# 迁移 / 复现指南（S905X4 OpenWrt + daed 内核移植）
+# 迁移 / 复现指南（S905X4 OpenWrt + honk/doona 内核移植）
 
 > 目的：换机器 / WSL 重置后，凭本文 + 项目仓库即可完整复现固件构建。
 > 更新：2026-11-17。配套规则见 `AGENTS.md`，技术细节见 `README.md`。
@@ -7,7 +7,11 @@
 
 **OpenWrt 25.12.6 官方内核树（6.12.112，官方源码+补丁队列+配置，kmod ABI 天然对齐）
 + 本仓库前向移植的 SC2 补丁 + 板级 config 片段 + ophub 打包 + 官方 OpenWrt rootfs。**
-不是 vanilla kernel.org 内核；目标让官方 feed 的 kmod 直接 `apk add` 加载，并原生 BTF 跑 daed。
+不是 vanilla kernel.org 内核；目标让官方 feed 的 kmod 直接 `apk add` 加载，并原生 BTF 跑 **honk**（eBPF 透明代理，内置 **doona** 网页面板）。
+
+> **代理目标变更（2026-11-17）**：原目标 `daed` 已归档停更，改用 daeuniverse 新引擎 **honk** + 网页面板 **doona**，
+> 依官方指南 <https://daeuniverse.org/zh-CN/openwrt/>。内核侧需求不变（原生 BTF + eBPF，honk 需内核 ≥6.12，我们 6.12.112 满足）。
+> 安装/验证步骤见 §7 第 7 项。历史 daed 安装/验证记录保留在 `docs/PORTING-PLAN.md`（工作日志，不重写）。
 
 ## 1. 唯一必需携带物
 
@@ -126,7 +130,7 @@ sudo env http_proxy=http://172.20.32.1:7897 https_proxy=http://172.20.32.1:7897 
   让驱动优先读 dtsi 第二段 reg（cpu_temp `0x10328`、ddr_temp `0x10370`）直取 trim_info，无第二段才回退
   ao-secure；dtsi 第二段 reg 已在，无需改 DT。**已实机验证（#6）**：cpu-thermal idle 40°C→负载 51°C→回落，
   ddr-thermal 换源后正常（42→53→46°C），dmesg 无 probe 报错。
-- `kmod-sched-bpf` 在 6.12 feed 不存在（主线移除 sch_bpf）；daed BTF 由内核内置提供。
+- `kmod-sched-bpf` 在 6.12 feed 不存在（主线移除 sch_bpf）；honk/doona 所需 BTF 由内核内置提供（见 §7 第 7 项）。
 
 ## 7. 当前状态 / 待办
 
@@ -145,7 +149,21 @@ sudo env http_proxy=http://172.20.32.1:7897 https_proxy=http://172.20.32.1:7897 
 5. cpufreq：**已验证（#6）** `schedutil` 随负载升降；默认 `scaling_max_freq=1800000`（1.8GHz），
    硬件最高 `2004000`（2.004GHz）——临时设 performance+抬 max 后四核均达 2.004GHz，CPU 温度 45→55°C，测后已恢复。
 6. eMMC 冷启动：由用户自行刷写/分区后断电冷启验证（助手不执行设备写入）。
-7. daed：安装并加载 eBPF（BTF 由内核内置提供），透明代理跑通。
+7. **honk + doona**（透明代理 + 网页面板，**待上机**）：依官方 <https://daeuniverse.org/zh-CN/openwrt/>，apk 安装。
+   要点（适配我们**自建原生 BTF** 内核）：
+   - **BTF 关键差异**：官方 OpenWrt 内核无 BTF，需 `vmlinux-btf` 包 + daeuniverse **kmods** 源那行；
+     **我们内核 `CONFIG_DEBUG_INFO_BTF=y`、`/sys/kernel/btf/vmlinux` 已存在** → **不加 kmods 那行源**、
+     **不装 `vmlinux-btf`**（若装会报 `breaks: vmlinux-btf`；官方排障即「删 kmods 行 → `apk update` → 重装」）。
+     仅加 **packages** 源那行即可。
+   - 导入签名密钥：`wget -O /etc/apk/keys/daeuniverse.pem https://openwrt.daeuniverse.org/public-key.pem`。
+   - 加源 `/etc/apk/repositories.d/daeuniverse.list`（`FEED=https://openwrt.daeuniverse.org/25.12`，
+     `DISTRIB_ARCH=aarch64_generic`）：`@daeuniverse $FEED/packages/$DISTRIB_ARCH/packages.adb`（**只此一行**）→ `apk update`。
+   - 安装：`apk add honk@daeuniverse luci-app-honk@daeuniverse luci-i18n-daeuniverse-zh-cn@daeuniverse`
+     （`v2ray-geoip`/`v2ray-geosite` 来自 OpenWrt 官方 feed）。**dae 与 honk 不能同时运行**。
+   - 启用：`/etc/init.d/honk enable && /etc/init.d/honk start`。默认 `/etc/honk/config.dae` LAN=`br-lan`（与本盒子一致），初始全直连。
+   - **doona 面板**：`http://192.168.1.253:9527/`（必须用 IP，honk 拒绝主机名；首次访问建管理员账号；纯 HTTP 仅限 LAN）。
+   - 验证：honk 进程起来、eBPF 加载成功（`/sys/fs/bpf/` pins）、doona 可登录、透明代理跑通。
+   - 版本参考（官方页）：honk `0.1.0-beta.6`、doona `0.1.0-rc.6`。升级：`apk upgrade honk luci-app-honk …`。
 
 ## 8. 工作区清理说明（2026-11-17）
 

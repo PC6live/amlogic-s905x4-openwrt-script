@@ -4,6 +4,11 @@
 > 以运行 OpenWrt + **daed** (dae eBPF 透明代理)，最终用 **ophub/amlogic-s9xxx-openwrt** 打包成固件。
 > 本文档记录架构决策、技术依据、前向移植方案、已完成进度与待办步骤。
 > 更新时间：2026-11-14。
+>
+> **目标变更（2026-11-17）**：代理目标由 `daed`（已归档停更）改为 **honk** + 网页面板 **doona**
+> （官方 <https://daeuniverse.org/zh-CN/openwrt/>）。内核侧需求不变（原生 BTF + eBPF）。
+> 本文以下 daed 安装/验证条目为**历史工作日志**（daed 确曾装好并跑通 eBPF），保留不改写；
+> 现行 honk/doona 安装与待办见 `MIGRATION.md` §7 第 7 项。
 
 ---
 
