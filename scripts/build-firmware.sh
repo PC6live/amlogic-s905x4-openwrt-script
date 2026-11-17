@@ -23,7 +23,7 @@ SUDO_ENV=(--preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,IB_MIRROR
 # 构建期默认走中科大镜像（官方直连慢/不稳）；可用 IB_MIRROR 覆盖，或设为 https://downloads.openwrt.org 直连。
 export IB_MIRROR="${IB_MIRROR:-https://mirrors.ustc.edu.cn/openwrt}"
 KVER=6.12.112
-TOTAL=8; STAGE=0; DEST=""; MD5=""
+TOTAL=9; STAGE=0; DEST=""; MD5=""; SECONDS=0
 
 die() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 
@@ -99,8 +99,8 @@ abi_check() {
   local ko="$K/drivers/auxdisplay/openvfd/openvfd.ko" sz vm
   sz=$(env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" \
        aarch64-openwrt-linux-musl-objdump -h "$ko" | awk '/this_module/{print $3}')
-  echo "this_module size=$sz (期望 00000280)"
-  [ "$sz" = "00000280" ] || { echo "ABI 失败：this_module != 0x280"; return 1; }
+  echo "this_module size=$sz (期望 00000480)"
+  [ "$sz" = "00000480" ] || { echo "ABI 失败：this_module != 0x480"; return 1; }
   vm=$(strings "$ko" | sed -n 's/^vermagic=//p' | head -1)
   echo "vermagic=$vm"
   [ "$vm" = "$KVER SMP mod_unload aarch64" ] || { echo "ABI 失败：vermagic 不符"; return 1; }
@@ -171,6 +171,27 @@ deliver() {
   echo "IMG=$IMG"; echo "DEST=$DEST"; echo "MD5=$MD5"
 }
 
+# 日志审计：命中关键错误模式或缺少关键包即判定产物不可信，拒绝交付
+log_audit() {
+  local p n bad=0
+  local pats=('unexpected end of file' 'failed to extract' 'failed to write database' 'package_install Error')
+  for p in "${pats[@]}"; do
+    n=$(grep -cF -- "$p" "$LOG" || true)
+    if [ "${n:-0}" -gt 0 ]; then
+      bad=1; echo "  ✗ [$p] ×$n，样例："
+      grep -m2 -F -- "$p" "$LOG" | sed 's/^/      /'
+    fi
+  done
+  grep -qE '\) Installing luci-app-amlogic' "$LOG" \
+    || { bad=1; echo "  ✗ luci-app-amlogic 未安装进 rootfs（GitHub 下载失败，见日志 curl 错误）"; }
+  if [ "$bad" -eq 0 ]; then
+    echo "  ✓ 日志审计通过：无包截断/解包失败，luci-app-amlogic 已安装"
+    return 0
+  fi
+  echo "  ✗ 日志审计失败：本轮固件请勿刷入"
+  return 1
+}
+
 run_step "内核编译（含 thermal DT）" build_kernel
 run_step "ABI 自检"                  abi_check
 run_step "staging 三件套"            staging
@@ -178,9 +199,10 @@ run_step "同步板级 overlay"          sync_overlay
 run_step "重建 rootfs（ip-full）"    rebuild_rootfs
 run_step "remake 打包固件"           package
 run_step "离线校验"                  verify
+run_step "日志审计"                  log_audit
 run_step "交付 Downloads"            deliver
 
-printf '\n\033[1;32m==== 全部完成 ====\033[0m\n'
+printf '\n\033[1;32m==== 全部完成（总耗时 %ds）====\033[0m\n' "$SECONDS"
 [ -s "$STATE" ] && . "$STATE"
 printf '固件: %s\nMD5 : %s\n日志: %s\n' "${DEST:-（本次未交付，见日志）}" "${MD5:-—}" "$LOG"
 printf '上机验证清单见 MIGRATION.md §7（USB 启动 / eth 图标插拔 / thermal 温度 / 官方 kmod ABI / eMMC 冷启动）。\n'
