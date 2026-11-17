@@ -5,6 +5,7 @@
 #       imagebuilder/remake 内部用免密 sudo）。日志默认 ../build-firmware.log。
 # 增量：--from N 从第 N 阶段续跑（之前阶段须已有产物）；--skip "1 2 3" 跳过指定阶段。
 #       亦可用环境变量 FROM_STAGE / SKIP_STAGES。例：只改了内核 → --skip 5（rootfs 不变，仍重打包）。
+# 选源：--probe-mirror 只测速选源并缓存（/tmp/s905x4-ib-mirror），不构建；不加则由缓存复用或首次自动测速。
 set -u -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -80,28 +81,48 @@ pick_mirror() {
   [ -n "$best" ] || return 1
   echo "$best"
 }
-if [ -z "${IB_MIRROR:-}" ]; then
-  IB_MIRROR="$(pick_mirror)" || die "所有 ImageBuilder 源均不可用，请用 IB_MIRROR=... 指定。"
-  printf 'ImageBuilder 源: %s（自动探测，速度优先）\n' "$IB_MIRROR"
-else
-  printf 'ImageBuilder 源: %s（IB_MIRROR 指定）\n' "$IB_MIRROR"
-fi
-export IB_MIRROR
 TOTAL=9; STAGE=0; DEST=""; MD5=""; SECONDS=0
 
 # ---- 增量开关：--from N 续跑 / --skip "a b c" 跳过（亦支持同名环境变量）----
 FROM_STAGE="${FROM_STAGE:-1}"
 SKIP_STAGES="${SKIP_STAGES:-}"
+PROBE_MIRROR=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --from) FROM_STAGE="${2:-}"; shift 2;;
     --skip) SKIP_STAGES="${2:-}"; shift 2;;
-    -h|--help) sed -n '2,7p' "$0"; exit 0;;
-    *) die "未知参数：$1（支持 --from N / --skip \"1 2 3\"）";;
+    --probe-mirror) PROBE_MIRROR=1; shift;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0;;
+    *) die "未知参数：$1（支持 --from N / --skip \"1 2 3\" / --probe-mirror）";;
   esac
 done
 case "$FROM_STAGE" in ''|*[!0-9]*) die "--from 需为 1..$TOTAL 的整数";; esac
 [ "$FROM_STAGE" -ge 1 ] && [ "$FROM_STAGE" -le "$TOTAL" ] || die "--from 超出范围 1..$TOTAL"
+
+# 选源结果缓存：测速只做一次，后续构建直接复用；--probe-mirror 强制重测。
+IB_MIRROR_CACHE="${TMPDIR:-/tmp}/s905x4-ib-mirror"
+select_mirror() {
+  local force="${1:-}"
+  if [ -n "${IB_MIRROR:-}" ]; then
+    printf 'ImageBuilder 源: %s（IB_MIRROR 指定）\n' "$IB_MIRROR"
+    export IB_MIRROR; return 0
+  fi
+  if [ "$force" != force ] && [ -s "$IB_MIRROR_CACHE" ]; then
+    IB_MIRROR="$(cat "$IB_MIRROR_CACHE")"
+    printf 'ImageBuilder 源: %s（缓存 %s，--probe-mirror 可重测）\n' \
+      "$IB_MIRROR" "$(date -r "$IB_MIRROR_CACHE" '+%m-%d %H:%M' 2>/dev/null)"
+    export IB_MIRROR; return 0
+  fi
+  IB_MIRROR="$(pick_mirror)" || die "所有 ImageBuilder 源均不可用，请用 IB_MIRROR=... 指定。"
+  printf '%s\n' "$IB_MIRROR" >"$IB_MIRROR_CACHE"
+  printf 'ImageBuilder 源: %s（已缓存到 %s）\n' "$IB_MIRROR" "$IB_MIRROR_CACHE"
+  export IB_MIRROR
+}
+if [ "$PROBE_MIRROR" -eq 1 ]; then
+  select_mirror force
+  exit 0
+fi
+select_mirror
 
 # ---- 预检 ----
 [ "$(id -u)" -eq 0 ] && die "请用普通用户运行（内核编译禁止 root）。"
