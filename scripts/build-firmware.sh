@@ -21,23 +21,60 @@ STATE="${LOG}.deliver"   # deliver 在子 shell 跑，DEST/MD5 经此文件回�
 # 不写死代理：透传调用者 shell 里已有的代理与 IB_MIRROR（sudo 默认会清空环境）。
 SUDO_ENV=(--preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,IB_MIRROR)
 KVER=6.12.112
-# ImageBuilder 源：默认自动探测（速度优先）。USTC 对 IB 返回 403、阿里云 404，已排除。
-# 可用 IB_MIRROR=... 显式指定，跳过探测。
+die() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
+
+# ImageBuilder 源：默认自动探测（速度优先）。可用 IB_MIRROR=... 显式指定跳过。
 IB_VER=25.12.6
 IB_MIRROR_CANDIDATES=(
   https://mirror.sjtu.edu.cn/openwrt
+  https://mirrors.sjtug.sjtu.edu.cn/openwrt
+  https://mirrors.nju.edu.cn/openwrt
   https://mirrors.tuna.tsinghua.edu.cn/openwrt
+  https://mirrors.bfsu.edu.cn/openwrt
+  https://mirrors.hit.edu.cn/openwrt
+  https://mirrors.zju.edu.cn/openwrt
+  https://mirrors.cloud.tencent.com/openwrt
   https://downloads.openwrt.org
+  https://mirrors.ustc.edu.cn/openwrt
+  https://mirrors.cernet.edu.cn/openwrt
+  https://mirrors.aliyun.com/openwrt
+  https://mirror.iscas.ac.cn/openwrt
+  https://mirror.nyist.edu.cn/openwrt
+  https://mirrors.cqu.edu.cn/openwrt
 )
+# 15MB 取样：1KB 只能探通断，速度排序需要足够数据量。
+IB_PROBE_BYTES=15728640
+# 第一阶段并行测可用性（只取 1KB，互不抢带宽）；
+# 第二阶段顺序测速——并行下载会共享带宽，结果会趋同而失真。
 pick_mirror() {
   local ib="releases/${IB_VER}/targets/armsr/armv8/openwrt-imagebuilder-${IB_VER}-armsr-armv8.Linux-x86_64.tar.zst"
-  local m out code spd best="" bestspd=0
+  local m out code spd best="" bestspd=0 tmp avail=()
+  tmp="$(mktemp -d)"
   for m in "${IB_MIRROR_CANDIDATES[@]}"; do
-    out=$(curl -sSL -o /dev/null -w '%{http_code} %{speed_download}' \
-          --connect-timeout 6 --max-time 20 -r 0-1048575 "$m/$ib" 2>/dev/null) || out="ERR 0"
+    (
+      code=$(curl -sSL -o /dev/null -w '%{http_code}' --connect-timeout 4 --max-time 10 \
+             -r 0-1023 "$m/$ib" 2>/dev/null || echo ERR)
+      printf '%s %s\n' "$code" "$m" >"$tmp/${m//[^a-zA-Z0-9]/_}"
+    ) &
+  done
+  wait
+  while read -r code m; do
+    case "$code" in 200|206) avail+=("$m");; esac
+  done < <(cat "$tmp"/* 2>/dev/null)
+  rm -rf "$tmp"
+  [ "${#avail[@]}" -gt 0 ] || return 1
+  echo "  可用源 ${#avail[@]} 个，逐个测速（15MB 取样）：" >&2
+  for m in "${avail[@]}"; do
+    # 该源还必须带 apk 包索引，否则换了也没法下载包。
+    code=$(curl -sSL -o /dev/null -w '%{http_code}' --connect-timeout 4 --max-time 8 \
+           -r 0-1023 "$m/releases/${IB_VER}/targets/armsr/armv8/packages/packages.adb" 2>/dev/null)
+    case "$code" in 200|206) ;; *)
+      printf '    %-38s 无 apk 包索引，跳过\n' "${m#https://}" >&2; continue;; esac
+    out=$(curl -sSL -o /dev/null -w '%{http_code} %{speed_download}' --connect-timeout 6 --max-time 15 \
+          -r 0-$((IB_PROBE_BYTES-1)) "$m/$ib" 2>/dev/null) || continue
     code=${out%% *}; spd=${out##* }
-    printf '  源探测 %-32s HTTP %-4s %s KB/s\n' "${m#https://}" "$code" "$(( ${spd%.*} / 1024 ))" >&2
     case "$code" in 200|206) ;; *) continue;; esac
+    printf '    %-38s %6.2f MB/s\n' "${m#https://}" "$(awk -v s="$spd" 'BEGIN{print s/1048576}')" >&2
     awk -v a="$spd" -v b="$bestspd" 'BEGIN{exit !(a>b)}' && { best="$m"; bestspd="$spd"; }
   done
   [ -n "$best" ] || return 1
@@ -51,8 +88,6 @@ else
 fi
 export IB_MIRROR
 TOTAL=9; STAGE=0; DEST=""; MD5=""; SECONDS=0
-
-die() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 
 # ---- 增量开关：--from N 续跑 / --skip "a b c" 跳过（亦支持同名环境变量）----
 FROM_STAGE="${FROM_STAGE:-1}"
