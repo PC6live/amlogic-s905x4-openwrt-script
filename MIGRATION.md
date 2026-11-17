@@ -122,15 +122,26 @@ sudo env http_proxy=http://172.20.32.1:7897 https_proxy=http://172.20.32.1:7897 
 - **6.18→6.12 符号差异**：`RESET_MESON_COMMON/AUX`、`COMMON_CLK_MESON_PHASE/SCLK_DIV` 在 6.12 不存在/不 select，片段已剔除。
 - **OPENVFD** 在 `AUXDISPLAY` 菜单下，须 `AUXDISPLAY=y`。
 - **thermal**：`amlogic_thermal` 需 DT `amlogic,ao-secure` phandle；已在 0003 补丁给 `sec_AO` label +
-  cpu_temp/ddr_temp 补 phandle（**尚未编译验证**；SC2 复用 g12a 驱动，校准准确性需实机测）。
+  cpu_temp/ddr_temp 补 phandle（**已编译进固件**；SC2 复用 g12a 驱动，运行时温度/校准准确性待实机测）。
 - `kmod-sched-bpf` 在 6.12 feed 不存在（主线移除 sch_bpf）；daed BTF 由内核内置提供。
 
 ## 7. 当前状态 / 待办
 
-- 固件 `openwrt_official_amlogic_s905x4_k6.12.112_sc2-drivers_*.img.gz` 已交付，**USB 启动到 OpenWrt 已串口实证**（#5）。
-- 待办：thermal 补丁编译验证；用户上机 `apk add` 官方 kmod 测 ABI + eMMC 冷启动 + cpufreq/thermal 运行时；安装 daed。
-- 构建已收敛为一键脚本 `scripts/build-firmware.sh`（见 §3）；LED 网络图标改为 `openvfd-linkd` 按 eth0 carrier 事件驱动（需固件自带 `ip-full` + `coreutils-stdbuf`）。
+- 最新固件经一键脚本构建并交付 Downloads：含 thermal DT（已编译）、`ip-full`+`coreutils-stdbuf`、
+  LED 网络图标事件驱动（`openvfd-linkd`）、apk 换源 USTC。早期固件 **USB 启动到 OpenWrt 已串口实证**（#5）；
+  本固件尚未上机验证。
+- 构建已收敛为一键脚本 `scripts/build-firmware.sh`（见 §3，支持 `--from`/`--skip` 增量）。
 - 项目仓库本地 commit；**push 暂停**，由用户决定。
+
+### 上机验证清单（刷 USB 启动后逐项）
+
+1. 启动到 OpenWrt：串口见 `procd: - init -` / `br-lan`，无 `Kernel panic`；`uname -a` 应为 `6.12.112`。
+2. LED 网络图标：不插网线应灭；插拔网线看 eth 图标随 carrier 亮灭（`openvfd-linkd` 生效）。
+3. thermal：`cat /sys/class/thermal/thermal_zone*/temp` 有合理读数（非 0/异常），`ls /sys/class/thermal/`。
+4. 官方 kmod ABI：`apk add kmod-<某官方模块>` 后 `modprobe` 成功（vermagic 匹配，无符号 CRC 报错）。
+5. cpufreq：`cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq` 随负载变化。
+6. eMMC 冷启动：由用户自行刷写/分区后断电冷启验证（助手不执行设备写入）。
+7. daed：安装并加载 eBPF（BTF 由内核内置提供），透明代理跑通。
 
 ## 8. 工作区清理说明（2026-11-17）
 

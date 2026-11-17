@@ -17,6 +17,7 @@ A="$W/amlogic-s9xxx-openwrt"
 KS="$A/make-openwrt/kernel/stable/6.12.112"
 DF="$A/make-openwrt/openwrt-files/different-files/s905x4/rootfs"
 LOG="${BUILD_LOG:-$W/build-firmware.log}"
+STATE="${LOG}.deliver"   # deliver 在子 shell 跑，DEST/MD5 经此文件回传父 shell
 # 不写死代理：透传调用者 shell 里已有的代理与 IB_MIRROR（sudo 默认会清空环境）。
 SUDO_ENV=(--preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,IB_MIRROR)
 # 构建期默认走中科大镜像（官方直连慢/不稳）；可用 IB_MIRROR 覆盖，或设为 https://downloads.openwrt.org 直连。
@@ -48,6 +49,7 @@ for d in "$TC/bin" "$K" "$A" "$KS" "$DF"; do
 done
 
 : > "$LOG"
+: > "$STATE"
 {
   echo "==== build-firmware $(date '+%F %T') ===="
   echo "R=$R" echo "W=$W" echo "K=$K" echo "LOG=$LOG"
@@ -165,6 +167,7 @@ deliver() {
   DEST="/mnt/c/Users/Administrator/Downloads/$(basename "$IMG" .img.gz)_${TS}.img.gz"
   cp "$IMG" "$DEST" 2>/dev/null || { sudo -n cp "$IMG" "$DEST"; sudo -n chown "$(id -un)" "$DEST"; }
   MD5=$(md5sum "$DEST" | cut -d' ' -f1)
+  printf 'DEST=%q\nMD5=%q\n' "$DEST" "$MD5" > "$STATE"
   echo "IMG=$IMG"; echo "DEST=$DEST"; echo "MD5=$MD5"
 }
 
@@ -178,5 +181,6 @@ run_step "离线校验"                  verify
 run_step "交付 Downloads"            deliver
 
 printf '\n\033[1;32m==== 全部完成 ====\033[0m\n'
-printf '固件: %s\nMD5 : %s\n日志: %s\n' "$DEST" "$MD5" "$LOG"
-printf '上机验证：刷 USB 启动，插拔网线看 eth 图标，cat /sys/class/thermal/thermal_zone*/temp 看温度。\n'
+[ -s "$STATE" ] && . "$STATE"
+printf '固件: %s\nMD5 : %s\n日志: %s\n' "${DEST:-（本次未交付，见日志）}" "${MD5:-—}" "$LOG"
+printf '上机验证清单见 MIGRATION.md §7（USB 启动 / eth 图标插拔 / thermal 温度 / 官方 kmod ABI / eMMC 冷启动）。\n'
