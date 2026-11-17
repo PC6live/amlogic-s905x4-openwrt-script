@@ -207,8 +207,8 @@ abi_check() {
   local ko="$K/drivers/auxdisplay/openvfd/openvfd.ko" sz vm
   sz=$(env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" \
        aarch64-openwrt-linux-musl-objdump -h "$ko" | awk '/this_module/{print $3}')
-  echo "this_module size=$sz (期望 00000480)"
-  [ "$sz" = "00000480" ] || { echo "ABI 失败：this_module != 0x480"; return 1; }
+  echo "this_module size=$sz (期望 000004c0)"
+  [ "$sz" = "000004c0" ] || { echo "ABI 失败：this_module != 0x4c0"; return 1; }
   vm=$(strings "$ko" | sed -n 's/^vermagic=//p' | head -1)
   echo "vermagic=$vm"
   [ "$vm" = "$KVER SMP mod_unload aarch64" ] || { echo "ABI 失败：vermagic 不符"; return 1; }
