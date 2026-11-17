@@ -1,0 +1,6 @@
+#!/bin/sh
+# 中国时区（Asia/Shanghai, UTC+8）。uci-defaults 首次启动运行一次后自删。
+uci set system.@system[0].zonename='Asia/Shanghai'
+uci set system.@system[0].timezone='CST-8'
+uci commit system
+exit 0
