@@ -22,9 +22,13 @@ start_service() {
 		vfd_chars="$vfd_chars" \
 		vfd_dot_bits="$vfd_dot_bits" \
 		vfd_display_type="$vfd_display_type" || return 1
-	[ -w /sys/class/leds/openvfd/led_on ] && echo eth > /sys/class/leds/openvfd/led_on
 	procd_open_instance
 	procd_set_param command "$SERVICE"
+	procd_set_param respawn 3600 5 0
+	procd_close_instance
+
+	procd_open_instance linkd
+	procd_set_param command /usr/sbin/openvfd-linkd
 	procd_set_param respawn 3600 5 0
 	procd_close_instance
 }

@@ -1,5 +1,7 @@
 diff --git a/config/imagebuilder/imagebuilder.sh b/config/imagebuilder/imagebuilder.sh
-index ecec54d..04789fb 100755
+old mode 100755
+new mode 100644
+index ecec54d..7c5509e
 --- a/config/imagebuilder/imagebuilder.sh
 +++ b/config/imagebuilder/imagebuilder.sh
 @@ -68,12 +68,16 @@ download_imagebuilder() {
@@ -37,6 +39,17 @@ index ecec54d..04789fb 100755
  
      sync && sleep 3
      echo -e "${INFO} [ ${imagebuilder_path} ] directory contents: \n$(ls -lh . 2>/dev/null)"
+@@ -203,8 +212,8 @@ rebuild_firmware() {
+     my_packages="\
+         acpid attr base-files bash bc blkid block-mount blockd bsdtar btrfs-progs busybox bzip2 \
+         cgi-io chattr comgt comgt-ncm containerd coremark coreutils coreutils-base64 coreutils-nohup \
+-        coreutils-truncate curl docker docker-compose dockerd dosfstools dumpe2fs e2freefrag e2fsprogs \
+-        exfat-mkfs f2fs-tools f2fsck fdisk gawk getopt git gzip hostapd-common iconv iw iwinfo jq \
++        coreutils-stdbuf coreutils-truncate curl docker docker-compose dockerd dosfstools dumpe2fs e2freefrag e2fsprogs \
++        exfat-mkfs f2fs-tools f2fsck fdisk gawk getopt git gzip hostapd-common iconv ip-full iw iwinfo jq \
+         jshn kmod-brcmfmac kmod-brcmutil kmod-cfg80211 kmod-mac80211 libjson-script liblucihttp \
+         liblucihttp-lua losetup lsattr lsblk lscpu mkf2fs mount-utils openssl-util parted \
+         perl-http-date perlbase-file perlbase-getopt perlbase-time perlbase-unicode perlbase-utf8 \
 diff --git a/make-openwrt/openwrt-files/common-files/etc/model_database.conf b/make-openwrt/openwrt-files/common-files/etc/model_database.conf
 index 40fdfcb..fd963ec 100644
 --- a/make-openwrt/openwrt-files/common-files/etc/model_database.conf

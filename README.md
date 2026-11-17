@@ -141,6 +141,13 @@ ABI-core, so the 640-byte `.gnu.linkonce.this_module` invariant is preserved.
 
 ## Build (OpenWrt same-source kernel)
 
+**One-click (recommended):** run `./scripts/build-firmware.sh` as a normal user
+(NOPASSWD sudo required). It drives the whole chain — kernel build, ABI check,
+staging tarballs, board-overlay sync, ImageBuilder rootfs rebuild, `remake`
+packaging, offline verify, and delivery to `Downloads/` — showing only stage
+progress on the console while writing full output to `build-firmware.log`
+(overwritten each run). The manual steps below are kept as a reference.
+
 Prerequisites:
 
 - OpenWrt 25.12.6 kernel tree

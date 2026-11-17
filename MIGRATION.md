@@ -46,6 +46,23 @@
 
 ## 3. 复现构建步骤
 
+### 一键脚本（推荐）
+
+普通用户（非 root，需 NOPASSWD sudo）在仓库根目录执行：
+
+```sh
+./scripts/build-firmware.sh
+```
+
+脚本按 8 阶段自动跑完整链路（内核编译 → ABI 校验 → staging tarball → 板级 overlay 同步 →
+imagebuilder 重建 rootfs → remake 打包 → 离线校验 → 交付 Downloads）。控制台只显示阶段与进度，
+完整输出写入工作区 `build-firmware.log`（每次启动覆盖）；失败时打印日志末尾 25 行。
+路径由脚本自身位置推导，无需手填。可用 `IB_MIRROR` 指定镜像、`BUILD_LOG` 改日志路径。
+
+### 手动步骤（参考 / 排错用）
+
+下面逐步命令与脚本等价，便于单独排查某一阶段：
+
 ```sh
 W=~/s905x4-kernel
 TC=$W/toolchains/openwrt-25.12.6-armsr-armv8/openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64/toolchain-aarch64_generic_gcc-14.3.0_musl
@@ -108,7 +125,8 @@ sudo env http_proxy=http://172.20.32.1:7897 https_proxy=http://172.20.32.1:7897 
 
 - 固件 `openwrt_official_amlogic_s905x4_k6.12.112_sc2-drivers_*.img.gz` 已交付，**USB 启动到 OpenWrt 已串口实证**（#5）。
 - 待办：thermal 补丁编译验证；用户上机 `apk add` 官方 kmod 测 ABI + eMMC 冷启动 + cpufreq/thermal 运行时；安装 daed。
-- 项目仓库有未提交改动（README/config/0003 补丁/片段/脚本）；迁移前建议先 commit（push 由用户决定）。
+- 构建已收敛为一键脚本 `scripts/build-firmware.sh`（见 §3）；LED 网络图标改为 `openvfd-linkd` 按 eth0 carrier 事件驱动（需固件自带 `ip-full` + `coreutils-stdbuf`）。
+- 项目仓库本地 commit；**push 暂停**，由用户决定。
 
 ## 8. 工作区清理说明（2026-11-17）
 

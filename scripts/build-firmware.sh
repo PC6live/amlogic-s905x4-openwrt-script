@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# 一键构建 S905X4 OpenWrt 固件（同源 6.12.112 内核 + ophub 打包）。
+# 控制台只显示阶段与进度；完整输出写入日志（每次运行覆盖）。
+# 用法：普通用户运行 ./scripts/build-firmware.sh   （内核编译禁止 root；
+#       imagebuilder/remake 内部用免密 sudo）。日志默认 ../build-firmware.log。
+set -u -o pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+R="$(dirname "$SCRIPT_DIR")"          # 仓库根
+W="$(dirname "$R")"                    # 工作区根
+
+TC="$W/toolchains/openwrt-25.12.6-armsr-armv8/openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64/toolchain-aarch64_generic_gcc-14.3.0_musl"
+K="$W/openwrt-25.12.6-src/build_dir/target-aarch64_generic_musl/linux-armsr_armv8/linux-6.12.112"
+A="$W/amlogic-s9xxx-openwrt"
+KS="$A/make-openwrt/kernel/stable/6.12.112"
+DF="$A/make-openwrt/openwrt-files/different-files/s905x4/rootfs"
+LOG="${BUILD_LOG:-$W/build-firmware.log}"
+PROXY=(http_proxy=http://172.20.32.1:7897 https_proxy=http://172.20.32.1:7897)
+KVER=6.12.112
+TOTAL=8; STAGE=0; DEST=""; MD5=""
+
+die() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
+
+# ---- 预检 ----
+[ "$(id -u)" -eq 0 ] && die "请用普通用户运行（内核编译禁止 root）。"
+sudo -n true 2>/dev/null || die "需要免密 sudo（imagebuilder/remake 阶段用）。"
+for d in "$TC/bin" "$K" "$A" "$KS" "$DF"; do
+  [ -d "$d" ] || die "缺少目录：$d（先按 MIGRATION.md 准备依赖）。"
+done
+
+: > "$LOG"
+{
+  echo "==== build-firmware $(date '+%F %T') ===="
+  echo "R=$R" echo "W=$W" echo "K=$K" echo "LOG=$LOG"
+} >> "$LOG"
+printf '\033[1mS905X4 固件一键构建\033[0m  内核 %s（含 thermal）+ ip-full\n' "$KVER"
+printf '完整日志: %s\n' "$LOG"
+
+# ---- 阶段执行器：后台跑函数，输出进日志，控制台单行进度 ----
+run_step() {
+  local name="$1" fn="$2" t0=$SECONDS rc
+  STAGE=$((STAGE+1))
+  printf '\n\033[1;36m[%d/%d] %s\033[0m\n' "$STAGE" "$TOTAL" "$name" | tee -a "$LOG"
+  ( set -e; "$fn" ) >> "$LOG" 2>&1 &
+  local pid=$! fr='|/-\' i=0 idx n
+  while kill -0 "$pid" 2>/dev/null; do
+    idx=$((i % 4)); n=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+    printf '\r  [%s] %s … %ds (log %s 行)   ' "${fr:$idx:1}" "$name" "$((SECONDS-t0))" "$n"
+    i=$((i+1)); sleep 1
+  done
+  wait "$pid"; rc=$?
+  printf '\r\033[K'
+  if [ "$rc" -ne 0 ]; then
+    printf '  \033[1;31m✗ 失败\033[0m (rc=%s, %ds) — 日志末尾 25 行:\n' "$rc" "$((SECONDS-t0))" | tee -a "$LOG"
+    tail -n 25 "$LOG"
+    printf '\n完整日志: %s\n' "$LOG"
+    exit "$rc"
+  fi
+  printf '  \033[1;32m✓ 完成\033[0m (%ds)\n' "$((SECONDS-t0))" | tee -a "$LOG"
+}
+
+# ---- 各阶段 ----
+build_kernel() {
+  cp "$R/config/kernel-openwrt-$KVER.config" "$K/.config"
+  cd "$K"
+  env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" STAGING_DIR="$TC" \
+    make ARCH=arm64 CROSS_COMPILE=aarch64-openwrt-linux-musl- LOCALVERSION= \
+    -j"$(nproc)" Image dtbs modules
+}
+
+abi_check() {
+  local ko="$K/drivers/auxdisplay/openvfd/openvfd.ko" sz vm
+  sz=$(env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" \
+       aarch64-openwrt-linux-musl-objdump -h "$ko" | awk '/this_module/{print $3}')
+  echo "this_module size=$sz (期望 00000280)"
+  [ "$sz" = "00000280" ] || { echo "ABI 失败：this_module != 0x280"; return 1; }
+  vm=$(strings "$ko" | sed -n 's/^vermagic=//p' | head -1)
+  echo "vermagic=$vm"
+  [ "$vm" = "$KVER SMP mod_unload aarch64" ] || { echo "ABI 失败：vermagic 不符"; return 1; }
+  echo "ABI OK"
+}
+
+staging() {
+  local BOOT MOD; BOOT=$(mktemp -d); MOD=$(mktemp -d)
+  cp "$K/arch/arm64/boot/Image" "$BOOT/vmlinuz-$KVER"
+  cp "$K/.config"               "$BOOT/config-$KVER"
+  cp "$K/System.map"            "$BOOT/System.map-$KVER"
+  tar --owner=0 --group=0 --numeric-owner -czf "$KS/boot-$KVER.tar.gz" \
+    -C "$BOOT" "vmlinuz-$KVER" "config-$KVER" "System.map-$KVER"
+  tar --owner=0 --group=0 --numeric-owner -czf "$KS/dtb-amlogic-$KVER.tar.gz" \
+    -C "$K/arch/arm64/boot/dts/amlogic" \
+    meson-sc2-s905x4-gbit.dtb meson-sc2-s905x4-ah212.dtb meson-sc2-s905x4-hk1-rbox-x4.dtb
+  cd "$K"
+  env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" STAGING_DIR="$TC" \
+    make ARCH=arm64 CROSS_COMPILE=aarch64-openwrt-linux-musl- LOCALVERSION= \
+    INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="$MOD" modules_install
+  tar --owner=0 --group=0 --numeric-owner -czf "$KS/modules-$KVER.tar.gz" -C "$MOD/lib/modules" "$KVER"
+  rm -rf "$BOOT" "$MOD"
+  ls -la "$KS"
+}
+
+sync_overlay() {
+  cp -a "$R/board/s905x4/rootfs/etc/init.d/openvfd" "$DF/etc/init.d/openvfd"
+  mkdir -p "$DF/usr/sbin"
+  cp -a "$R/board/s905x4/rootfs/usr/sbin/openvfd-linkd" "$DF/usr/sbin/openvfd-linkd"
+  echo "已同步 openvfd init + linkd -> $DF"
+}
+
+rebuild_rootfs() {
+  cd "$A"
+  sudo -n env "${PROXY[@]}" ./config/imagebuilder/imagebuilder.sh openwrt:25.12.6
+  sudo -n cp -f "$A/output/openwrt-25.12.6-armsr-armv8-generic-rootfs.tar.gz" "$A/openwrt-armsr/"
+}
+
+package() {
+  cd "$A"
+  sudo -n env "${PROXY[@]}" ./remake -b s905x4 -k "$KVER" -a false
+}
+
+verify() {
+  tar tzf "$A/openwrt-armsr/"*rootfs.tar.gz | grep -E 'usr/sbin/ip$|libstdbuf' \
+    || { echo "校验失败：rootfs 缺 ip-full/stdbuf"; return 1; }
+  local n; n=$(grep -c 'echo eth > /sys/class/leds/openvfd/led_on' "$DF/etc/init.d/openvfd" || true)
+  [ "$n" = 0 ] || { echo "校验失败：init 仍有无条件点亮"; return 1; }
+  [ -f "$DF/usr/sbin/openvfd-linkd" ] || { echo "校验失败：缺 openvfd-linkd"; return 1; }
+  grep -qE 'BLANK1="708"' "$A/make-openwrt/openwrt-files/common-files/usr/sbin/openwrt-install-amlogic" \
+    || { echo "校验失败：eMMC BLANK1 修复丢失"; return 1; }
+  echo "校验 OK（ip-full/stdbuf、linkd、无无条件点亮、eMMC 修复均在）"
+}
+
+deliver() {
+  local IMG TS; IMG=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
+  [ -n "$IMG" ] || { echo "未找到 img.gz"; return 1; }
+  TS=$(date +%Y%m%d-%H%M)
+  DEST="/mnt/c/Users/Administrator/Downloads/$(basename "$IMG" .img.gz)_${TS}.img.gz"
+  cp "$IMG" "$DEST" 2>/dev/null || { sudo -n cp "$IMG" "$DEST"; sudo -n chown "$(id -un)" "$DEST"; }
+  MD5=$(md5sum "$DEST" | cut -d' ' -f1)
+  echo "IMG=$IMG"; echo "DEST=$DEST"; echo "MD5=$MD5"
+}
+
+run_step "内核编译（含 thermal DT）" build_kernel
+run_step "ABI 自检"                  abi_check
+run_step "staging 三件套"            staging
+run_step "同步板级 overlay"          sync_overlay
+run_step "重建 rootfs（ip-full）"    rebuild_rootfs
+run_step "remake 打包固件"           package
+run_step "离线校验"                  verify
+run_step "交付 Downloads"            deliver
+
+printf '\n\033[1;32m==== 全部完成 ====\033[0m\n'
+printf '固件: %s\nMD5 : %s\n日志: %s\n' "$DEST" "$MD5" "$LOG"
+printf '上机验证：刷 USB 启动，插拔网线看 eth 图标，cat /sys/class/thermal/thermal_zone*/temp 看温度。\n'

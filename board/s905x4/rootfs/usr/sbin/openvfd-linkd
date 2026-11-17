@@ -1,0 +1,31 @@
+#!/bin/sh
+# Drive the openvfd "eth" icon from eth0 physical carrier, event-driven.
+# busybox ip has no monitor subcommand; use iproute2 (ip-full) at /usr/sbin/ip.
+LED=/sys/class/leds/openvfd
+IF=eth0
+IP=/usr/sbin/ip
+[ -x "$IP" ] || IP=ip
+
+icon() {
+	[ -w "$LED/led_on" ] || return 0
+	if [ "$1" = 1 ]; then
+		echo eth > "$LED/led_on"
+	else
+		echo eth > "$LED/led_off"
+	fi
+}
+
+# ip monitor only reports future changes, so seed the initial state from sysfs.
+[ "$(cat /sys/class/net/$IF/carrier 2>/dev/null)" = 1 ] && icon 1 || icon 0
+
+# stdbuf -oL forces line buffering so link events are not delayed in the pipe.
+stdbuf -oL "$IP" monitor link 2>/dev/null | while read -r line; do
+	case "$line" in
+	*"$IF:"*)
+		case "$line" in
+		*NO-CARRIER*) icon 0 ;;
+		*LOWER_UP*)   icon 1 ;;
+		esac
+		;;
+	esac
+done
