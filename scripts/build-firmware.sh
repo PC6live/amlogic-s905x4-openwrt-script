@@ -241,6 +241,12 @@ sync_overlay() {
   # openwrt-install-amlogic、bootfs 的 box-config/boot.scr），避免新机器上丢定制。
   ( cd "$R/board/s905x4/rootfs" && tar -cf - . ) | ( cd "$DF" && tar -xf - )
   ( cd "$R/board/s905x4/bootfs" && tar -cf - . ) | ( cd "$bfs" && tar -xf - )
+  # 设备上的 apk feed 也指向本次实测可用的镜像，避免固件钉死失效源（如 USTC 403/断流）。
+  local feeds="$DF/etc/apk/repositories.d/distfeeds.list"
+  if [ -f "$feeds" ] && [ -n "${IB_MIRROR:-}" ]; then
+    sed -i -E "s#https://[^/[:space:]]+/openwrt#${IB_MIRROR}#g" "$feeds"
+    echo "  设备 feed → ${IB_MIRROR}（$(grep -c '' "$feeds") 条）"
+  fi
   echo "已同步板级 overlay -> $DF + $bfs（distfeeds 换源、dhcp/network、openvfd、diy.conf、eMMC 安装脚本、bootfs）"
 }
 
