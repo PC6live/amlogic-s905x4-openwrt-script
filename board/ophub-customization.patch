@@ -224,7 +224,7 @@ index 815b0dc..f121730 100755
      for (my $i=0; $i < $#fnames + 1; $i++) {
          my $fname = $fnames[$i];
 diff --git a/remake b/remake
-index 37b10ea..49c02ea 100755
+index 37b10ea..6fb7a28 100755
 --- a/remake
 +++ b/remake
 @@ -110,6 +110,8 @@ uboot_meson_g12a=("x96max.bin" "e900v22c.bin" "w103d.bin" "sei510.bin" "u200.bin
@@ -352,3 +352,13 @@ index 37b10ea..49c02ea 100755
          # Add u-boot.ext for Amlogic 5.10 kernel
          if [[ -n "${UBOOT_OVERLOAD}" && -f "${UBOOT_OVERLOAD}" ]]; then
              cp -f "${UBOOT_OVERLOAD}" u-boot.ext
+@@ -1185,7 +1202,8 @@ EOF
+     }
+     [[ -f "etc/inittab" ]] && {
+         sed -i 's/ttyAMA0/ttyAML0/' etc/inittab
+-        [[ "${board}" != "xingyicloud" ]] && sed -i 's/ttyS0/tty0/' etc/inittab
++        # s905x4 keeps the ttyS0 serial getty from board/s905x4/rootfs/etc/inittab
++        [[ "${board}" != "xingyicloud" && "${board}" != "s905x4" ]] && sed -i 's/ttyS0/tty0/' etc/inittab
+     }
+ 
+     # Automatic expansion of the third and fourth partitions on first boot

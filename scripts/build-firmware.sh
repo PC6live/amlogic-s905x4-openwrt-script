@@ -318,7 +318,21 @@ package() {
   sudo -n "${SUDO_ENV[@]}" ./remake -b s905x4 -k "$KVER" -a false
 }
 
+VERIFY_WORK=""; VERIFY_LOOP=""
+verify_cleanup() {
+  if [ -n "${VERIFY_LOOP:-}" ]; then
+    sudo -n umount "$VERIFY_WORK/p2" 2>/dev/null || true
+    sudo -n umount "$VERIFY_WORK/p1" 2>/dev/null || true
+    sudo -n losetup -d "$VERIFY_LOOP" 2>/dev/null || true
+  fi
+  if [ -n "${VERIFY_WORK:-}" ]; then
+    rm -rf -- "$VERIFY_WORK"
+  fi
+  VERIFY_WORK=""; VERIFY_LOOP=""
+}
+
 verify() {
+  # ---- 既有 5 项 ----
   tar tzf "$A/openwrt-armsr/"*rootfs.tar.gz | grep -E 'usr/sbin/ip$|libstdbuf' \
     || { echo "校验失败：rootfs 缺 ip-full/stdbuf"; return 1; }
   local n; n=$(grep -c 'echo eth > /sys/class/leds/openvfd/led_on' "$DF/etc/init.d/openvfd" || true)
@@ -328,7 +342,129 @@ verify() {
     || { echo "校验失败：distfeeds.list 缺失或格式异常"; return 1; }
   grep -qE 'BLANK1="708"' "$A/make-openwrt/openwrt-files/common-files/usr/sbin/openwrt-install-amlogic" \
     || { echo "校验失败：eMMC BLANK1 修复丢失"; return 1; }
-  echo "校验 OK（ip-full/stdbuf、linkd、无无条件点亮、换源镜像、eMMC 修复均在）"
+
+  # ---- 覆盖层 / 补丁漂移检查 ----
+  # distfeeds.list 会被 sync_overlay 按本次实测可用源重写，不参与逐字节比对。
+  diff -rq --exclude=distfeeds.list "$R/board/s905x4/rootfs" "$DF" >/dev/null 2>&1 \
+    || { echo "校验失败：board/s905x4/rootfs 与 different-files overlay 有漂移"; \
+         diff -rq --exclude=distfeeds.list "$R/board/s905x4/rootfs" "$DF" | head -5; return 1; }
+  diff -rq "$R/board/s905x4/bootfs" "${DF%/rootfs}/bootfs" >/dev/null 2>&1 \
+    || { echo "校验失败：board/s905x4/bootfs 与 different-files bootfs 有漂移"; return 1; }
+  local pf
+  for pf in "$R"/patches-6.12.112/*.patch; do
+    cmp -s "$pf" "$SRC/target/linux/armsr/patches-6.12/900-$(basename "$pf")" \
+      || { echo "校验失败：内核补丁漂移 $(basename "$pf")"; return 1; }
+  done
+  for pf in "$R"/board/s905x4/rootfs/usr/sbin/openwrt-*; do
+    bash -n "$pf" || { echo "校验失败：脚本语法错误 $(basename "$pf")"; return 1; }
+  done
+
+  # ---- 最终 .img.gz 离线校验 ----
+  local IMG
+  IMG=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
+  [ -n "$IMG" ] && [ -s "$IMG" ] || { echo "校验失败：未找到最终 .img.gz"; return 1; }
+  echo "  镜像：$IMG ($(du -h "$IMG" | cut -f1))"
+  gzip -t "$IMG" || { echo "校验失败：.img.gz 损坏（gzip -t）"; return 1; }
+
+  VERIFY_WORK="$(mktemp -d "$D/.verify-XXXXXX")" || { echo "校验失败：无法创建临时目录"; return 1; }
+  VERIFY_LOOP=""
+  trap verify_cleanup EXIT
+  mkdir -p "$VERIFY_WORK/p1" "$VERIFY_WORK/p2"
+  gzip -dc "$IMG" > "$VERIFY_WORK/img" || { echo "校验失败：解压 .img.gz 失败"; return 1; }
+  VERIFY_LOOP=$(sudo -n losetup -fP --read-only --show "$VERIFY_WORK/img") \
+    || { echo "校验失败：losetup 挂载镜像失败"; return 1; }
+  local i=0
+  while [ ! -b "${VERIFY_LOOP}p1" ] || [ ! -b "${VERIFY_LOOP}p2" ]; do
+    i=$((i + 1))
+    [ "$i" -le 15 ] || { echo "校验失败：镜像缺少 p1/p2 分区节点"; return 1; }
+    sleep 1
+  done
+  sudo -n mount -t vfat -o ro "${VERIFY_LOOP}p1" "$VERIFY_WORK/p1" \
+    || { echo "校验失败：镜像 p1(vfat) 无法挂载"; return 1; }
+  sudo -n mount -t btrfs -o ro "${VERIFY_LOOP}p2" "$VERIFY_WORK/p2" \
+    || { echo "校验失败：镜像 p2(btrfs) 无法挂载"; return 1; }
+  local BOOT="$VERIFY_WORK/p1" ROOTFS="$VERIFY_WORK/p2"
+
+  # bootfs：boot.config / box-config / bootscript / 内核与 DTB md5 / zImage 副本
+  [ -f "$BOOT/boot.config" ] || { echo "校验失败：bootfs 缺 boot.config"; return 1; }
+  grep -q '^box=vontarx4_gigabit$' "$BOOT/boot.config" \
+    || { echo "校验失败：boot.config box 不是 vontarx4_gigabit"; return 1; }
+  grep -q "^release=${KVER}$" "$BOOT/boot.config" \
+    || { echo "校验失败：boot.config release 不是 ${KVER}"; return 1; }
+  [ -f "$BOOT/box-config/box-vontarx4_gigabit.config" ] \
+    || { echo "校验失败：bootfs 缺 box-vontarx4_gigabit.config"; return 1; }
+  if grep -q '^cmd_pre_boot9=' "$BOOT/box-config/box-vontarx4_gigabit.config"; then
+    echo "校验失败：镜像 box-config 不应含 cmd_pre_boot9（安装/升级时才注入）"; return 1
+  fi
+  [ -f "$BOOT/bootscript" ] || { echo "校验失败：bootfs 缺 bootscript"; return 1; }
+  [ -f "$BOOT/vmlinuz-${KVER}" ] || { echo "校验失败：bootfs 缺 vmlinuz-${KVER}"; return 1; }
+  [ "$(md5sum "$BOOT/vmlinuz-${KVER}" | cut -d' ' -f1)" = "$(md5sum "$K/arch/arm64/boot/Image" | cut -d' ' -f1)" ] \
+    || { echo "校验失败：vmlinuz-${KVER} 与编译产物 Image md5 不一致"; return 1; }
+  [ -f "$BOOT/zImage" ] && \
+  [ "$(md5sum "$BOOT/zImage" | cut -d' ' -f1)" = "$(md5sum "$BOOT/vmlinuz-${KVER}" | cut -d' ' -f1)" ] \
+    || { echo "校验失败：zImage 与 vmlinuz-${KVER} 不一致"; return 1; }
+  local dtb
+  for dtb in meson-sc2-s905x4-gbit.dtb meson-sc2-s905x4-ah212.dtb meson-sc2-s905x4-hk1-rbox-x4.dtb; do
+    [ -f "$BOOT/dtb/amlogic/$dtb" ] || { echo "校验失败：bootfs 缺 dtb $dtb"; return 1; }
+    [ "$(md5sum "$BOOT/dtb/amlogic/$dtb" | cut -d' ' -f1)" = "$(md5sum "$K/arch/arm64/boot/dts/amlogic/$dtb" | cut -d' ' -f1)" ] \
+      || { echo "校验失败：dtb $dtb 与编译产物 md5 不一致"; return 1; }
+  done
+
+  # rootfs：flake release / modules / ABI / luci-app-amlogic / 板级覆盖文件 / inittab / 源
+  local rel="$ROOTFS/etc/flippy-openwrt-release"
+  [ -f "$rel" ] || { echo "校验失败：rootfs 缺 /etc/flippy-openwrt-release"; return 1; }
+  grep -q "^KERNEL_VERSION='${KVER}'$" "$rel" \
+    || { echo "校验失败：rootfs KERNEL_VERSION 不是 ${KVER}"; return 1; }
+  grep -q "^BOARD='s905x4'$" "$rel" || { echo "校验失败：rootfs BOARD 不是 s905x4"; return 1; }
+  grep -q "^FAMILY='meson-sc2'$" "$rel" || { echo "校验失败：rootfs FAMILY 不是 meson-sc2"; return 1; }
+  grep -q "^PLATFORM='amlogic'$" "$rel" || { echo "校验失败：rootfs PLATFORM 不是 amlogic"; return 1; }
+  [ -s "$ROOTFS/lib/modules/${KVER}/modules.dep" ] \
+    || { echo "校验失败：rootfs 缺 /lib/modules/${KVER}/modules.dep"; return 1; }
+  local ko="$ROOTFS/lib/modules/${KVER}/kernel/drivers/auxdisplay/openvfd/openvfd.ko"
+  [ -f "$ko" ] || { echo "校验失败：rootfs 缺 openvfd.ko"; return 1; }
+  local sz vm
+  sz=$(env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" \
+       aarch64-openwrt-linux-musl-objdump -h "$ko" | awk '/this_module/{print $3}')
+  [ "$sz" = "000004c0" ] || { echo "校验失败：openvfd.ko this_module=$sz != 000004c0"; return 1; }
+  vm=$(strings "$ko" | sed -n 's/^vermagic=//p' | head -1)
+  [ "$vm" = "$KVER SMP mod_unload aarch64" ] \
+    || { echo "校验失败：openvfd.ko vermagic=[$vm] 不符"; return 1; }
+  [ -f "$ROOTFS/lib/apk/packages/luci-app-amlogic.list" ] \
+    || { echo "校验失败：rootfs 缺 luci-app-amlogic"; return 1; }
+  local f b
+  for f in "$R"/board/s905x4/rootfs/usr/sbin/openwrt-*; do
+    b=$(basename "$f")
+    [ -f "$ROOTFS/usr/sbin/$b" ] && [ -x "$ROOTFS/usr/sbin/$b" ] \
+      || { echo "校验失败：rootfs 缺可执行脚本 /usr/sbin/$b"; return 1; }
+    [ "$(md5sum "$f" | cut -d' ' -f1)" = "$(md5sum "$ROOTFS/usr/sbin/$b" | cut -d' ' -f1)" ] \
+      || { echo "校验失败：rootfs /usr/sbin/$b 与 board 版本不一致"; return 1; }
+    bash -n "$ROOTFS/usr/sbin/$b" || { echo "校验失败：rootfs /usr/sbin/$b 语法错误"; return 1; }
+  done
+  [ "$(md5sum "$R/board/s905x4/rootfs/usr/sbin/openvfd-linkd" | cut -d' ' -f1)" = \
+    "$(md5sum "$ROOTFS/usr/sbin/openvfd-linkd" | cut -d' ' -f1)" ] \
+    || { echo "校验失败：rootfs /usr/sbin/openvfd-linkd 与 board 版本不一致"; return 1; }
+  [ "$(md5sum "$R/board/s905x4/rootfs/etc/inittab" | cut -d' ' -f1)" = \
+    "$(md5sum "$ROOTFS/etc/inittab" | cut -d' ' -f1)" ] \
+    || { echo "校验失败：rootfs /etc/inittab 与 board 版本不一致"; return 1; }
+  grep -q '^ttyS0::' "$ROOTFS/etc/inittab" || { echo "校验失败：inittab 缺 ttyS0 串口登录"; return 1; }
+  grep -q '^ttyAML0::' "$ROOTFS/etc/inittab" || { echo "校验失败：inittab 缺 ttyAML0"; return 1; }
+  grep -q '^tty0::' "$ROOTFS/etc/inittab" || { echo "校验失败：inittab 缺 tty0"; return 1; }
+  [ "$(md5sum "$R/board/s905x4/rootfs/etc/amlogic_backup_list.conf" | cut -d' ' -f1)" = \
+    "$(md5sum "$ROOTFS/etc/amlogic_backup_list.conf" | cut -d' ' -f1)" ] \
+    || { echo "校验失败：rootfs /etc/amlogic_backup_list.conf 与 board 版本不一致"; return 1; }
+  for b in './etc/honk/config.dae' './etc/honk/data/state/'; do
+    grep -qxF "$b" "$ROOTFS/etc/amlogic_backup_list.conf" \
+      || { echo "校验失败：备份清单缺 $b"; return 1; }
+  done
+  local feeds="$ROOTFS/etc/apk/repositories.d/distfeeds.list"
+  [ -s "$feeds" ] || { echo "校验失败：rootfs 缺 distfeeds.list"; return 1; }
+  if grep -vqE '^https://[^/[:space:]]+/openwrt/releases/[0-9]' "$feeds"; then
+    echo "校验失败：rootfs distfeeds.list 含无效镜像行"; return 1
+  fi
+
+  verify_cleanup
+  trap - EXIT
+  echo "校验 OK（overlay/补丁无漂移；image：bootfs 内核/DTB md5、box-config 注入点、rootfs 版本/模块 ABI、板级脚本/备份表/inittab/镜像源）"
 }
 
 deliver() {
