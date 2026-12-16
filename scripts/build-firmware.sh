@@ -125,6 +125,11 @@ if [ "$PROBE_MIRROR" -eq 1 ]; then
 fi
 select_mirror
 
+# 单实例锁：防止并发/残留后台构建同时写日志、产物和交付目录
+LOCK_FILE="${TMPDIR:-/tmp}/s905x4-build-firmware.lock"
+exec 9>"$LOCK_FILE"
+flock -n 9 || die "已有 build-firmware.sh 在运行（锁：$LOCK_FILE），请等待其完成。"
+
 # ---- 依赖自举函数（需在被调用前定义）----
 stage_patches() {
   local pd="$SRC/target/linux/armsr/patches-6.12" f t changed=0
@@ -468,13 +473,15 @@ verify() {
 }
 
 deliver() {
-  local IMG TS BASE; IMG=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
+  local IMG NAME; IMG=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
   [ -n "$IMG" ] || { echo "未找到 img.gz"; return 1; }
-  TS=$(date +%Y%m%d-%H%M)
-  BASE="$(basename "$IMG" .img.gz)"
-  # 去掉原镜像文件名末尾的 _YYYY.MM.DD，交付名只保留一个时间戳 _YYYYMMDD-HHMM
-  BASE="${BASE%_20[0-9][0-9].[0-9][0-9].[0-9][0-9]}"
-  DEST="/mnt/c/Users/Administrator/Downloads/${BASE}_${TS}.img.gz"
+  NAME="$(basename "$IMG")"
+  # 镜像名由 remake 打包时一次性生成单一时间戳 _YYYYMMDD-HHMM；交付只原样复制，不追加时间戳、不改名
+  if ! [[ "$NAME" =~ ^openwrt_(official_)?amlogic_s905x4_k[0-9.]+_[0-9]{8}-[0-9]{4}\.img\.gz$ ]]; then
+    echo "镜像名不符合单一时间戳规范：$NAME（需重跑打包阶段生成规范文件名，禁止交付阶段改名）" >&2
+    return 1
+  fi
+  DEST="/mnt/c/Users/Administrator/Downloads/${NAME}"
   cp "$IMG" "$DEST" 2>/dev/null || { sudo -n cp "$IMG" "$DEST"; sudo -n chown "$(id -un)" "$DEST"; }
   MD5=$(md5sum "$DEST" | cut -d' ' -f1)
   printf 'DEST=%q\nMD5=%q\n' "$DEST" "$MD5" > "$STATE"

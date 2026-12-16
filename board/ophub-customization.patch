@@ -224,7 +224,7 @@ index 815b0dc..f121730 100755
      for (my $i=0; $i < $#fnames + 1; $i++) {
          my $fname = $fnames[$i];
 diff --git a/remake b/remake
-index 37b10ea..6fb7a28 100755
+index 37b10ea..091c6d0 100755
 --- a/remake
 +++ b/remake
 @@ -110,6 +110,8 @@ uboot_meson_g12a=("x96max.bin" "e900v22c.bin" "w103d.bin" "sei510.bin" "u200.bin
@@ -331,6 +331,17 @@ index 37b10ea..6fb7a28 100755
  }
  
  query_kernel() {
+@@ -790,8 +804,8 @@ make_image() {
+     # Add the source codename to the OpenWrt filename
+     [[ "${source_codename}" == "openwrt" ]] && openwrt_alias="official" || openwrt_alias="${source_codename}"
+     [[ -n "${openwrt_alias}" ]] && openwrt_alias+="_" || openwrt_alias=""
+-    # Set OpenWrt image filename
+-    openwrt_filename="openwrt_${openwrt_alias}${PLATFORM}_${board}_k${kernel}_$(date +"%Y.%m.%d").img"
++    # Set OpenWrt image filename (single canonical timestamp _YYYYMMDD-HHMM decided once at build time)
++    openwrt_filename="openwrt_${openwrt_alias}${PLATFORM}_${board}_k${kernel}_$(date +"%Y%m%d-%H%M").img"
+     build_image_file="${out_path}/${openwrt_filename}"
+     rm -f "${build_image_file}"
+ 
 @@ -959,7 +973,9 @@ replace_kernel() {
      # 01. For /boot five files
      tar -mxzf ${kernel_boot} -C ${tag_bootfs}
