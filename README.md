@@ -66,12 +66,17 @@ ABI-core, so the 640-byte module invariant is preserved.
 ## Build (OpenWrt same-source kernel)
 
 **One-click (recommended):** run `./scripts/build-firmware.sh` as a normal user
-(NOPASSWD sudo required). It drives the whole chain — kernel build, ABI check,
-staging tarballs, board-overlay sync, ImageBuilder rootfs rebuild, `remake`
-packaging, offline verify, and delivery to `Downloads/` — showing only stage
-progress on the console while writing full output to `build-firmware.log`.
+(NOPASSWD sudo required). On a fresh clone it validates/prepares the host
+environment, downloads and validates repo dependencies (toolchain, OpenWrt
+v25.12.6 source, pinned ophub), applies the repo patches idempotently, then
+drives kernel build, ABI check, staging tarballs, board-overlay sync,
+ImageBuilder rootfs rebuild, `remake` packaging, offline verify, log audit and
+local artifact output. It shows only stage progress on the console while
+writing full output to `build-firmware.log`. The host copy to `Downloads/` is
+optional (WSL only): pass `--deliver` to copy the already-named image as-is;
+otherwise only the local path and md5 are printed.
 
-Prerequisites:
+Manual dependency equivalents (the script now bootstraps these automatically):
 
 - OpenWrt 25.12.6 kernel tree
   (`build_dir/target-aarch64_generic_musl/linux-armsr_armv8/linux-6.12.112`),

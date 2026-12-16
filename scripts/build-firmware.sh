@@ -3,6 +3,8 @@
 # 控制台只显示阶段与进度；完整输出写入日志（每次运行覆盖）。
 # 用法：普通用户运行 ./scripts/build-firmware.sh   （内核编译禁止 root；
 #       imagebuilder/remake 内部用免密 sudo）。日志默认 <仓库>/build-firmware.log。
+# 流程：机器环境校验/补装 -> 仓库依赖校验/下载 -> 应用脚本补丁 -> 编译/校验/输出。
+# 交付：默认只输出本地固件路径与 md5；加 --deliver 才复制到宿主机 Downloads（WSL 可选）。
 # 增量：--from N 从第 N 阶段续跑（之前阶段须已有产物）；--skip "1 2 3" 跳过指定阶段。
 #       亦可用环境变量 FROM_STAGE / SKIP_STAGES。例：只改了内核 → --skip 5（rootfs 不变，仍重打包）。
 # 选源：--probe-mirror 只测速选源并缓存（/tmp/s905x4-ib-mirror），不构建；不加则由缓存复用或首次自动测速。
@@ -19,10 +21,18 @@ A="$D/amlogic-s9xxx-openwrt"
 KS="$A/make-openwrt/kernel/stable/6.12.112"
 DF="$A/make-openwrt/openwrt-files/different-files/s905x4/rootfs"
 LOG="${BUILD_LOG:-$R/build-firmware.log}"
-STATE="${LOG}.deliver"   # deliver 在子 shell 跑，DEST/MD5 经此文件回传父 shell
+STATE="${LOG}.deliver"   # deliver 在子 shell 跑，LOCAL/DEST/MD5 经此文件回传父 shell
 # 不写死代理：透传调用者 shell 里已有的代理与 IB_MIRROR（sudo 默认会清空环境）。
 SUDO_ENV=(--preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,IB_MIRROR)
 KVER=6.12.112
+OPENWRT_REPO="${OPENWRT_SRC_REPO:-https://github.com/openwrt/openwrt.git}"
+OPHUB_REPO="${OPHUB_REPO:-https://github.com/ophub/amlogic-s9xxx-openwrt.git}"
+# ophub 固定提交：保证补丁上下文稳定、任意干净机器得到同一输入（升级时手工改这里并重生补丁）
+OPHUB_COMMIT="137f880c980fd53bb9a3cc8c43a5b59f28d6235c"
+HOST_TOOLS=(bash git curl wget tar gzip md5sum sha256sum make gcc g++ ld flex bison awk sed grep find xargs file bc cpio patch rsync python3 perl zstd flock stat unzip)
+HOST_PKGS=(build-essential git curl wget tar gzip unzip patch rsync file bc cpio python3 perl flex bison zstd util-linux libncurses-dev zlib1g-dev libssl-dev libelf-dev)
+MIN_FREE_GB="${MIN_FREE_GB:-15}"
+DELIVER_HOST=0
 die() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 
 # ImageBuilder 源：默认自动探测（速度优先）。可用 IB_MIRROR=... 显式指定跳过。
@@ -82,7 +92,7 @@ pick_mirror() {
   [ -n "$best" ] || return 1
   echo "$best"
 }
-TOTAL=9; STAGE=0; DEST=""; MD5=""; SECONDS=0
+TOTAL=9; STAGE=0; DEST=""; LOCAL=""; MD5=""; SECONDS=0
 
 # ---- 增量开关：--from N 续跑 / --skip "a b c" 跳过（亦支持同名环境变量）----
 FROM_STAGE="${FROM_STAGE:-1}"
@@ -93,8 +103,9 @@ while [ $# -gt 0 ]; do
     --from) FROM_STAGE="${2:-}"; shift 2;;
     --skip) SKIP_STAGES="${2:-}"; shift 2;;
     --probe-mirror) PROBE_MIRROR=1; shift;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0;;
-    *) die "未知参数：$1（支持 --from N / --skip \"1 2 3\" / --probe-mirror）";;
+    --deliver) DELIVER_HOST=1; shift;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0;;
+    *) die "未知参数：$1（支持 --from N / --skip \"1 2 3\" / --probe-mirror / --deliver）";;
   esac
 done
 case "$FROM_STAGE" in ''|*[!0-9]*) die "--from 需为 1..$TOTAL 的整数";; esac
@@ -120,90 +131,180 @@ select_mirror() {
   export IB_MIRROR
 }
 if [ "$PROBE_MIRROR" -eq 1 ]; then
+  command -v curl >/dev/null 2>&1 || die "缺少 curl，无法测源。"
   select_mirror force
   exit 0
 fi
-select_mirror
 
-# 单实例锁：防止并发/残留后台构建同时写日志、产物和交付目录
-LOCK_FILE="${TMPDIR:-/tmp}/s905x4-build-firmware.lock"
-exec 9>"$LOCK_FILE"
-flock -n 9 || die "已有 build-firmware.sh 在运行（锁：$LOCK_FILE），请等待其完成。"
+# ---- 机器环境校验 / 依赖校验下载 / 补丁应用 ----
+quarantine_path() {
+  local src="$1" name="$2" dst
+  [ -e "$src" ] || return 0
+  mkdir -p "$R/.trash"
+  dst="$R/.trash/${name}-$(date +%Y%m%d-%H%M%S)-$$"
+  echo "  [env] 检测到异常/不完整的 $name，移入 $dst"
+  mv "$src" "$dst" || die "无法移出异常目录：$src"
+}
 
-# ---- 依赖自举函数（需在被调用前定义）----
+check_host_env() {
+  [ "$(id -u)" -eq 0 ] && die "请用普通用户运行（内核编译禁止 root）。"
+  command -v sudo >/dev/null 2>&1 || die "缺少 sudo。"
+  sudo -n true 2>/dev/null || die "需要免密 sudo（镜像/打包/挂载校验用）。"
+
+  local -a need_pkgs=() missing_cmds=()
+  local p c
+  if command -v dpkg >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+    for p in "${HOST_PKGS[@]}"; do
+      dpkg -s "$p" >/dev/null 2>&1 || need_pkgs+=("$p")
+    done
+  fi
+  for c in "${HOST_TOOLS[@]}"; do
+    command -v "$c" >/dev/null 2>&1 || missing_cmds+=("$c")
+  done
+  if [ "${#need_pkgs[@]}" -gt 0 ] || [ "${#missing_cmds[@]}" -gt 0 ]; then
+    if command -v apt-get >/dev/null 2>&1; then
+      [ "${#need_pkgs[@]}" -gt 0 ] || die "缺少命令但无法映射到 apt 包：${missing_cmds[*]}"
+      echo "  [env] 缺少主机依赖：包(${need_pkgs[*]}) 命令(${missing_cmds[*]:-无})，自动 apt 安装…"
+      sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -qq || die "apt-get update 失败"
+      sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need_pkgs[@]}" \
+        || die "主机依赖安装失败：${need_pkgs[*]}"
+    else
+      die "缺少主机依赖：命令(${missing_cmds[*]:-无}) 包(${need_pkgs[*]:-无})，请手工安装后重试。"
+    fi
+  fi
+
+  missing_cmds=()
+  for c in "${HOST_TOOLS[@]}"; do
+    command -v "$c" >/dev/null 2>&1 || missing_cmds+=("$c")
+  done
+  [ "${#missing_cmds[@]}" -eq 0 ] || die "仍缺少主机工具：${missing_cmds[*]}"
+
+  local avail_kb
+  avail_kb=$(df -Pk "$R" | awk 'NR==2{print $4}')
+  if [ "${avail_kb:-0}" -lt $((MIN_FREE_GB * 1024 * 1024)) ]; then
+    die "工作区可用磁盘不足 ${MIN_FREE_GB}GB（当前 $(awk -v k="${avail_kb:-0}" 'BEGIN{printf "%.1f", k/1048576}')GB）"
+  fi
+  echo "  [env] 主机工具/权限/磁盘校验 OK"
+}
+
+toolchain_ok() {
+  [ -x "$TC/bin/aarch64-openwrt-linux-musl-gcc" ] && [ -x "$TC/bin/aarch64-openwrt-linux-musl-objdump" ] \
+    && env -u LD_LIBRARY_PATH "$TC/bin/aarch64-openwrt-linux-musl-gcc" --version >/dev/null 2>&1
+}
+owrt_src_ok() {
+  [ -f "$SRC/Makefile" ] && [ -f "$SRC/include/version.mk" ] \
+    && grep -qE '^VERSION_NUMBER:=.*25\.12\.6' "$SRC/include/version.mk"
+}
+kernel_tree_ok() {
+  [ -f "$K/Makefile" ] && [ -f "$K/include/config/auto.conf" ] \
+    && grep -q '^VERSION = 6$' "$K/Makefile" \
+    && grep -q '^PATCHLEVEL = 12$' "$K/Makefile" \
+    && grep -q '^SUBLEVEL = 112$' "$K/Makefile"
+}
+
+# 仓库依赖校验/下载：toolchain / OpenWrt 源码 / ophub 固定提交
+ensure_deps() {
+  local tcdir="$D/toolchains/openwrt-25.12.6-armsr-armv8"
+  local tctar="openwrt-toolchain-$IB_VER-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+
+  if ! toolchain_ok; then
+    [ -e "$tcdir" ] && quarantine_path "$tcdir" "toolchain"
+    mkdir -p "$tcdir"
+    echo "  [deps] 下载 toolchain：$IB_MIRROR/releases/$IB_VER/targets/armsr/armv8/$tctar"
+    curl -fL --connect-timeout 15 --retry 3 -o "$tcdir/$tctar" \
+      "$IB_MIRROR/releases/$IB_VER/targets/armsr/armv8/$tctar" || die "toolchain 下载失败"
+    if tar --help 2>/dev/null | grep -q -- --zstd; then
+      tar -xf "$tcdir/$tctar" -C "$tcdir" --zstd || die "toolchain 解压失败"
+    else
+      zstd -dc "$tcdir/$tctar" | tar -xf - -C "$tcdir" || die "toolchain 解压失败"
+    fi
+    toolchain_ok || die "toolchain 校验失败（编译器不可执行）"
+    echo "  [deps] toolchain 下载并校验 OK"
+  else
+    echo "  [deps] toolchain 校验 OK"
+  fi
+
+  if ! owrt_src_ok; then
+    [ -e "$SRC" ] && quarantine_path "$SRC" "openwrt-src"
+    echo "  [deps] 克隆 OpenWrt v$IB_VER（浅克隆）：$OPENWRT_REPO"
+    git clone --depth 1 --branch "v$IB_VER" "$OPENWRT_REPO" "$SRC" || die "OpenWrt 源码克隆失败"
+    owrt_src_ok || die "OpenWrt 源码校验失败（不是 v$IB_VER）"
+    echo "  [deps] OpenWrt v$IB_VER 下载并校验 OK"
+  else
+    echo "  [deps] OpenWrt v$IB_VER 校验 OK"
+  fi
+
+  if [ ! -f "$A/remake" ] || ! git -C "$A" rev-parse --git-dir >/dev/null 2>&1; then
+    [ -e "$A" ] && quarantine_path "$A" "ophub"
+    echo "  [deps] 克隆 ophub：$OPHUB_REPO"
+    git clone --depth 1 "$OPHUB_REPO" "$A" || die "ophub 克隆失败"
+  fi
+  local cur
+  cur=$(git -C "$A" rev-parse HEAD 2>/dev/null || true)
+  if [ "$cur" != "$OPHUB_COMMIT" ]; then
+    echo "  [deps] ophub 切到固定提交 ${OPHUB_COMMIT:0:12}…"
+    git -C "$A" fetch --depth 1 origin "$OPHUB_COMMIT" 2>/dev/null \
+      || git -C "$A" fetch origin \
+      || die "ophub 固定提交拉取失败：$OPHUB_COMMIT"
+    git -C "$A" checkout -q --detach "$OPHUB_COMMIT" \
+      || die "ophub 无法切到固定提交 $OPHUB_COMMIT（工作区可能被修改）"
+  fi
+  [ "$(git -C "$A" rev-parse HEAD)" = "$OPHUB_COMMIT" ] || die "ophub 提交校验失败"
+  echo "  [deps] ophub 校验 OK（${OPHUB_COMMIT:0:12}）"
+
+  mkdir -p "$D/toolchains" "$A/openwrt-armsr" "$A/output" "$DF" "$(dirname "$KS")"
+}
+
 stage_patches() {
   local pd="$SRC/target/linux/armsr/patches-6.12" f t changed=0
   mkdir -p "$pd"
   for f in "$R"/patches-6.12.112/*.patch; do
     t="$pd/900-$(basename "$f")"
     cmp -s "$f" "$t" && continue
-    cp -f "$f" "$t"; changed=1; echo "  更新 $(basename "$t")"
+    cp -f "$f" "$t"; changed=1; echo "  [patch] 更新 $(basename "$t")"
   done
   if [ "$changed" -eq 1 ] && [ -d "$K" ]; then
-    echo "  ⚠ 补丁已更新但内核树已 prepare；需先 make -C \$K target/linux/clean 再重编才生效"
+    echo "  ⚠ 内核补丁已更新但内核树已 prepare；需按 AGENTS 规则重建内核树后才生效"
   fi
-  [ "$changed" -eq 0 ] && echo "  补丁已是最新"
+  [ "$changed" -eq 0 ] && echo "  [patch] 内核补丁已是最新"
 }
 
-# 依赖自举：toolchain / OpenWrt 源码 + 内核树 / ophub 克隆，缺什么补什么
-ensure_deps() {
-  local tcdir="$D/toolchains/openwrt-25.12.6-armsr-armv8"
-  local tctar="openwrt-toolchain-$IB_VER-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
-
-  if [ ! -x "$TC/bin/aarch64-openwrt-linux-musl-gcc" ]; then
-    echo "  [deps] 下载 toolchain：$IB_MIRROR/releases/$IB_VER/targets/armsr/armv8/$tctar"
-    mkdir -p "$tcdir"
-    curl -fL --connect-timeout 15 --retry 3 -o "$tcdir/$tctar" \
-      "$IB_MIRROR/releases/$IB_VER/targets/armsr/armv8/$tctar" || die "toolchain 下载失败"
-    if tar --help 2>/dev/null | grep -q -- --zstd; then
-      tar -xf "$tcdir/$tctar" -C "$tcdir" --zstd
-    else
-      zstd -dc "$tcdir/$tctar" | tar -xf - -C "$tcdir"
-    fi
-    echo "  [deps] toolchain 就绪"
+apply_ophub_patch() {
+  local p="$R/board/ophub-customization.patch"
+  [ -f "$p" ] || die "缺少 $p"
+  if git -C "$A" apply --reverse --check --whitespace=nowarn "$p" 2>/dev/null; then
+    echo "  [patch] ophub 定制补丁已是应用状态"
+  elif git -C "$A" apply --check --whitespace=nowarn "$p" 2>/dev/null; then
+    git -C "$A" apply --whitespace=nowarn "$p" || die "ophub 定制补丁应用失败"
+    echo "  [patch] ophub 定制补丁已应用"
+  else
+    die "ophub 定制补丁无法应用（工作区冲突或上游不匹配）：$p"
   fi
-
-  if [ ! -f "$SRC/Makefile" ]; then
-    echo "  [deps] 克隆 OpenWrt v$IB_VER（浅克隆）"
-    git clone --depth 1 --branch "v$IB_VER" https://github.com/openwrt/openwrt.git "$SRC" \
-      || die "OpenWrt 源码克隆失败"
-  fi
-
-  if [ ! -d "$K" ]; then
-    echo "  [deps] 首次准备内核树（defconfig + tools/install + target/linux/prepare，约 5-15 分钟）"
-    cp -f "$R/config/openwrt-$IB_VER-armsr-armv8.config" "$SRC/.config"
-    ( cd "$SRC" && make -j"$(nproc)" defconfig ) || die "defconfig 失败"
-    stage_patches
-    ( cd "$SRC" && make -j"$(nproc)" tools/install ) || die "make tools/install 失败"
-    ( cd "$SRC" && make -j"$(nproc)" target/linux/prepare ) || die "target/linux/prepare 失败"
-    echo "  [deps] 内核树就绪：$K"
-  fi
-
-  if [ ! -d "$A/.git" ]; then
-    echo "  [deps] 克隆 ophub/amlogic-s9xxx-openwrt 并应用 board/ophub-customization.patch"
-    git clone --depth 1 https://github.com/ophub/amlogic-s9xxx-openwrt.git "$A" \
-      || die "ophub 克隆失败"
-    git -C "$A" apply --whitespace=nowarn "$R/board/ophub-customization.patch" \
-      || die "ophub 定制补丁应用失败"
-    chmod +x "$A/remake" 2>/dev/null || true
-  fi
-  mkdir -p "$DF" "$(dirname "$KS")"
+  chmod +x "$A/remake" "$A/config/imagebuilder/imagebuilder.sh" 2>/dev/null || true
 }
 
-# ---- 预检 ----
-[ "$(id -u)" -eq 0 ] && die "请用普通用户运行（内核编译禁止 root）。"
-sudo -n true 2>/dev/null || die "需要免密 sudo（imagebuilder/remake 阶段用）。"
+prepare_openwrt_tree() {
+  echo "  [deps] 准备内核树（defconfig + tools/install + target/linux/prepare，约 5-15 分钟）"
+  cp -f "$R/config/openwrt-$IB_VER-armsr-armv8.config" "$SRC/.config"
+  ( cd "$SRC" && make -j"$(nproc)" defconfig ) || die "OpenWrt defconfig 失败"
+  ( cd "$SRC" && make -j"$(nproc)" tools/install ) || die "make tools/install 失败"
+  ( cd "$SRC" && make -j"$(nproc)" target/linux/prepare ) || die "target/linux/prepare 失败"
+  kernel_tree_ok || die "内核树校验失败：$K"
+  echo "  [deps] 内核树就绪：$K"
+}
 
-# 依赖自举：缺 toolchain / 源码树 / 内核树 / ophub 克隆时自动补齐（仅首次耗时）
-STAGE_DEPS_START=$SECONDS
-echo '依赖检查…'
-ensure_deps
-[ $((SECONDS - STAGE_DEPS_START)) -ge 3 ] && printf '依赖检查完成（%ds）\n' $((SECONDS - STAGE_DEPS_START))
+apply_patches() {
+  apply_ophub_patch
+  stage_patches
+  if kernel_tree_ok; then
+    echo "  [deps] 内核树校验 OK（补丁已生效于已准备的树）"
+  else
+    [ -e "$K" ] && quarantine_path "$K" "kernel-partial"
+    prepare_openwrt_tree
+  fi
+}
 
-for d in "$TC/bin" "$K" "$A"; do
-  [ -d "$d" ] || die "缺少目录：$d（依赖准备失败，见 MIGRATION.md §1）"
-done
-
+# ---- 主流程：环境校验 -> 依赖校验/下载 -> 应用补丁 -> 编译/输出 ----
 : > "$LOG"
 : > "$STATE"
 {
@@ -212,6 +313,28 @@ done
 } >> "$LOG"
 printf '\033[1mS905X4 固件一键构建\033[0m  内核 %s（含 thermal）+ ip-full\n' "$KVER"
 printf '完整日志: %s\n' "$LOG"
+
+echo '==== 阶段 1/4：机器工作环境校验 ===='
+check_host_env
+
+LOCK_FILE="${TMPDIR:-/tmp}/s905x4-build-firmware.lock"
+exec 9>"$LOCK_FILE"
+flock -n 9 || die "已有 build-firmware.sh 在运行（锁：$LOCK_FILE），请等待其完成。"
+
+echo '==== 阶段 2/4：仓库工作依赖校验与下载 ===='
+select_mirror
+STAGE_DEPS_START=$SECONDS
+ensure_deps
+
+echo '==== 阶段 3/4：应用脚本补丁 ===='
+apply_patches
+[ $((SECONDS - STAGE_DEPS_START)) -ge 3 ] && printf '依赖/补丁准备完成（%ds）\n' $((SECONDS - STAGE_DEPS_START))
+
+[ -x "$TC/bin/aarch64-openwrt-linux-musl-gcc" ] || die "toolchain 不存在：$TC"
+kernel_tree_ok || die "内核树未就绪：$K"
+[ -f "$A/remake" ] || die "ophub 未就绪：$A"
+
+echo '==== 阶段 4/4：编译并输出结果 ===='
 [ "$FROM_STAGE" != 1 ] && printf '续跑: 从阶段 %s 开始（之前阶段须已有产物）\n' "$FROM_STAGE"
 [ -n "$SKIP_STAGES" ] && printf '跳过阶段: %s\n' "$SKIP_STAGES"
 
@@ -254,7 +377,6 @@ run_step() {
 # 把仓库 patches-6.12.112 同步成 OpenWrt 的 900-*.patch；OpenWrt 只在 prepare 时应用，
 # 所以补丁有更新必须重新 prepare 内核树，否则改动不生效（这里只报警，不擅自清理内核树）。
 build_kernel() {
-  stage_patches
   cp "$R/config/kernel-openwrt-$KVER.config" "$K/.config"
   cd "$K"
   env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" STAGING_DIR="$TC" \
@@ -473,7 +595,8 @@ verify() {
 }
 
 deliver() {
-  local IMG NAME; IMG=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
+  local IMG NAME HOST_DIR
+  IMG=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
   [ -n "$IMG" ] || { echo "未找到 img.gz"; return 1; }
   NAME="$(basename "$IMG")"
   # 镜像名由 remake 打包时一次性生成单一时间戳 _YYYYMMDD-HHMM；交付只原样复制，不追加时间戳、不改名
@@ -481,11 +604,21 @@ deliver() {
     echo "镜像名不符合单一时间戳规范：$NAME（需重跑打包阶段生成规范文件名，禁止交付阶段改名）" >&2
     return 1
   fi
-  DEST="/mnt/c/Users/Administrator/Downloads/${NAME}"
-  cp "$IMG" "$DEST" 2>/dev/null || { sudo -n cp "$IMG" "$DEST"; sudo -n chown "$(id -un)" "$DEST"; }
-  MD5=$(md5sum "$DEST" | cut -d' ' -f1)
-  printf 'DEST=%q\nMD5=%q\n' "$DEST" "$MD5" > "$STATE"
-  echo "IMG=$IMG"; echo "DEST=$DEST"; echo "MD5=$MD5"
+  LOCAL="$IMG"
+  DEST="$IMG"
+  MD5=$(md5sum "$LOCAL" | cut -d' ' -f1)
+  if [ "$DELIVER_HOST" -eq 1 ]; then
+    HOST_DIR="${HOST_DOWNLOAD_DIR:-/mnt/c/Users/Administrator/Downloads}"
+    [ -d "$HOST_DIR" ] || { echo "宿主机目录不存在：$HOST_DIR（非 WSL 请勿加 --deliver）" >&2; return 1; }
+    DEST="${HOST_DIR}/${NAME}"
+    cp "$IMG" "$DEST" 2>/dev/null || { sudo -n cp "$IMG" "$DEST"; sudo -n chown "$(id -un)" "$DEST"; }
+    MD5=$(md5sum "$DEST" | cut -d' ' -f1)
+    echo "宿主机副本：$DEST"
+  else
+    echo "未指定 --deliver，仅输出本地固件：$LOCAL"
+  fi
+  printf 'LOCAL=%q\nDEST=%q\nMD5=%q\n' "$LOCAL" "$DEST" "$MD5" > "$STATE"
+  echo "IMG=$IMG"; echo "LOCAL=$LOCAL"; echo "DEST=$DEST"; echo "MD5=$MD5"
 }
 
 # 日志审计：命中关键错误模式或缺少关键包即判定产物不可信，拒绝交付
@@ -520,9 +653,17 @@ run_step "重建 rootfs（ip-full）"    rebuild_rootfs pkg
 run_step "remake 打包固件"           package
 run_step "离线校验"                  verify
 run_step "日志审计"                  log_audit
-run_step "交付 Downloads"            deliver
+run_step "输出产物（可选复制宿主机）" deliver
 
 printf '\n\033[1;32m==== 全部完成（总耗时 %ds）====\033[0m\n' "$SECONDS"
 [ -s "$STATE" ] && . "$STATE"
-printf '固件: %s\nMD5 : %s\n日志: %s\n' "${DEST:-（本次未交付，见日志）}" "${MD5:-—}" "$LOG"
+if [ -z "${LOCAL:-}" ]; then
+  LOCAL=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+  [ -n "$LOCAL" ] && MD5=$(md5sum "$LOCAL" | cut -d' ' -f1)
+fi
+if [ -n "${DEST:-}" ] && [ "$DEST" != "${LOCAL:-}" ]; then
+  printf '本地固件: %s\n宿主机副本: %s\nMD5 : %s\n日志: %s\n' "$LOCAL" "$DEST" "${MD5:-—}" "$LOG"
+else
+  printf '固件: %s\nMD5 : %s\n日志: %s\n' "${LOCAL:-（未找到产物，见日志）}" "${MD5:-—}" "$LOG"
+fi
 printf '上机验证清单见 MIGRATION.md §7（USB 启动 / eth 图标插拔 / thermal 温度 / 官方 kmod ABI / eMMC 冷启动）。\n'
