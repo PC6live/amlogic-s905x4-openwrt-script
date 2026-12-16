@@ -452,7 +452,7 @@ verify() {
   [ "$(md5sum "$R/board/s905x4/rootfs/etc/amlogic_backup_list.conf" | cut -d' ' -f1)" = \
     "$(md5sum "$ROOTFS/etc/amlogic_backup_list.conf" | cut -d' ' -f1)" ] \
     || { echo "校验失败：rootfs /etc/amlogic_backup_list.conf 与 board 版本不一致"; return 1; }
-  for b in './etc/honk/config.dae' './etc/honk/data/state/'; do
+  for b in './etc/easytier/' './etc/honk/config.dae' './etc/honk/data/state/'; do
     grep -qxF "$b" "$ROOTFS/etc/amlogic_backup_list.conf" \
       || { echo "校验失败：备份清单缺 $b"; return 1; }
   done

@@ -791,9 +791,9 @@ if [[ "${BR_FLAG}" -eq "1" && -n "${BACKUP_LIST}" ]]; then
     echo "Restore configuration information complete."
 fi
 
-# Ensure honk backup entries survive restoring an older amlogic_backup_list.conf.
+# Ensure honk/easytier backup entries survive restoring an older amlogic_backup_list.conf.
 if [ -f ./etc/amlogic_backup_list.conf ]; then
-    for bp_entry in './etc/honk/config.dae' './etc/honk/data/state/'; do
+    for bp_entry in './etc/easytier/' './etc/honk/config.dae' './etc/honk/data/state/'; do
         grep -qxF "${bp_entry}" ./etc/amlogic_backup_list.conf 2>/dev/null || echo "${bp_entry}" >> ./etc/amlogic_backup_list.conf
     done
 fi
