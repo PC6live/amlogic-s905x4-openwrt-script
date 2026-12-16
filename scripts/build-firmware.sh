@@ -468,10 +468,13 @@ verify() {
 }
 
 deliver() {
-  local IMG TS; IMG=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
+  local IMG TS BASE; IMG=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
   [ -n "$IMG" ] || { echo "未找到 img.gz"; return 1; }
   TS=$(date +%Y%m%d-%H%M)
-  DEST="/mnt/c/Users/Administrator/Downloads/$(basename "$IMG" .img.gz)_${TS}.img.gz"
+  BASE="$(basename "$IMG" .img.gz)"
+  # 去掉原镜像文件名末尾的 _YYYY.MM.DD，交付名只保留一个时间戳 _YYYYMMDD-HHMM
+  BASE="${BASE%_20[0-9][0-9].[0-9][0-9].[0-9][0-9]}"
+  DEST="/mnt/c/Users/Administrator/Downloads/${BASE}_${TS}.img.gz"
   cp "$IMG" "$DEST" 2>/dev/null || { sudo -n cp "$IMG" "$DEST"; sudo -n chown "$(id -un)" "$DEST"; }
   MD5=$(md5sum "$DEST" | cut -d' ' -f1)
   printf 'DEST=%q\nMD5=%q\n' "$DEST" "$MD5" > "$STATE"
