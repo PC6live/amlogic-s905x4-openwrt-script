@@ -31,4 +31,3 @@ deps/
 # 构建日志与交付状态
 build-firmware.log
 build-firmware.log.deliver
-.trash/

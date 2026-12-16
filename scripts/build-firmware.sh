@@ -137,13 +137,12 @@ if [ "$PROBE_MIRROR" -eq 1 ]; then
 fi
 
 # ---- 机器环境校验 / 依赖校验下载 / 补丁应用 ----
-quarantine_path() {
-  local src="$1" name="$2" dst
+cleanup_path() {
+  local src="$1" name="$2"
   [ -e "$src" ] || return 0
-  mkdir -p "$R/.trash"
-  dst="$R/.trash/${name}-$(date +%Y%m%d-%H%M%S)-$$"
-  echo "  [env] 检测到异常/不完整的 $name，移入 $dst"
-  mv "$src" "$dst" || die "无法移出异常目录：$src"
+  case "$src" in "$D"/*) ;; *) die "拒绝清理非 deps 路径：$src" ;; esac
+  echo "  [env] 清理异常/不完整的 $name：$src"
+  rm -rf -- "$src" || die "无法清理：$src"
 }
 
 check_host_env() {
@@ -208,7 +207,7 @@ ensure_deps() {
   local tctar="openwrt-toolchain-$IB_VER-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
 
   if ! toolchain_ok; then
-    [ -e "$tcdir" ] && quarantine_path "$tcdir" "toolchain"
+    [ -e "$tcdir" ] && cleanup_path "$tcdir" "toolchain"
     mkdir -p "$tcdir"
     echo "  [deps] 下载 toolchain：$IB_MIRROR/releases/$IB_VER/targets/armsr/armv8/$tctar"
     curl -fL --connect-timeout 15 --retry 3 -o "$tcdir/$tctar" \
@@ -225,7 +224,7 @@ ensure_deps() {
   fi
 
   if ! owrt_src_ok; then
-    [ -e "$SRC" ] && quarantine_path "$SRC" "openwrt-src"
+    [ -e "$SRC" ] && cleanup_path "$SRC" "openwrt-src"
     echo "  [deps] 克隆 OpenWrt v$IB_VER（浅克隆）：$OPENWRT_REPO"
     git clone --depth 1 --branch "v$IB_VER" "$OPENWRT_REPO" "$SRC" || die "OpenWrt 源码克隆失败"
     owrt_src_ok || die "OpenWrt 源码校验失败（不是 v$IB_VER）"
@@ -235,7 +234,7 @@ ensure_deps() {
   fi
 
   if [ ! -f "$A/remake" ] || ! git -C "$A" rev-parse --git-dir >/dev/null 2>&1; then
-    [ -e "$A" ] && quarantine_path "$A" "ophub"
+    [ -e "$A" ] && cleanup_path "$A" "ophub"
     echo "  [deps] 克隆 ophub：$OPHUB_REPO"
     git clone --depth 1 "$OPHUB_REPO" "$A" || die "ophub 克隆失败"
   fi
@@ -299,7 +298,7 @@ apply_patches() {
   if kernel_tree_ok; then
     echo "  [deps] 内核树校验 OK（补丁已生效于已准备的树）"
   else
-    [ -e "$K" ] && quarantine_path "$K" "kernel-partial"
+    [ -e "$K" ] && cleanup_path "$K" "kernel-partial"
     prepare_openwrt_tree
   fi
 }
