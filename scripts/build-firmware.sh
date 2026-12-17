@@ -524,13 +524,14 @@ verify() {
     || { echo "校验失败：boot.config release 不是 ${KVER}"; return 1; }
   [ -f "$BOOT/box-config/box-vontarx4_gigabit.config" ] \
     || { echo "校验失败：bootfs 缺 box-vontarx4_gigabit.config"; return 1; }
-  if grep -qE '^(cmd_pre_boot[0-9]+|root_part|fallback_root)=' "$BOOT/box-config/box-vontarx4_gigabit.config"; then
+  if grep -qE '^(cmd_pre_boot[0-9]+|root_part|root_partuuid|fallback_root)=' "$BOOT/box-config/box-vontarx4_gigabit.config"; then
     echo "校验失败：镜像 box-config 不应预置 root 注入键（安装/升级时才写入）"; return 1
   fi
   [ -f "$BOOT/bootscript" ] || { echo "校验失败：bootfs 缺 bootscript"; return 1; }
   [ "$(md5sum "$BOOT/bootscript" | cut -d' ' -f1)" = "$(md5sum "$R/board/s905x4/bootfs/bootscript" | cut -d' ' -f1)" ] \
     || { echo "校验失败：bootscript 与 board 版本不一致"; return 1; }
   grep -aq 'part uuid' "$BOOT/bootscript" && grep -aq 'root_part' "$BOOT/bootscript" \
+    && grep -aq 'root_partuuid' "$BOOT/bootscript" \
     || { echo "校验失败：bootscript 缺 PARTUUID 根分区解析逻辑"; return 1; }
   grep -aq 'mmcblk${devnum}p2' "$BOOT/bootscript" \
     && { echo "校验失败：bootscript 仍用 U-Boot devnum 推导 Linux mmcblk"; return 1; }
@@ -570,6 +571,10 @@ verify() {
     || { echo "校验失败：openvfd.ko vermagic=[$vm] 不符"; return 1; }
   [ -f "$ROOTFS/lib/apk/packages/luci-app-amlogic.list" ] \
     || { echo "校验失败：rootfs 缺 luci-app-amlogic"; return 1; }
+  if [ -e "$ROOTFS/usr/bin/frpc" ] || [ -e "$ROOTFS/usr/bin/frps" ] \
+      || [ -e "$ROOTFS/etc/init.d/frpc" ] || [ -e "$ROOTFS/etc/init.d/frps" ]; then
+    echo "校验失败：frp 已默认禁用，rootfs 不应包含 frpc/frps"; return 1
+  fi
   local f b
   for f in "$R"/board/s905x4/rootfs/usr/sbin/openwrt-*; do
     b=$(basename "$f")
@@ -587,6 +592,8 @@ verify() {
     && grep -q 'pin_emmc_root' "$ROOTFS/usr/sbin/openwrt-update-amlogic" \
     && grep -q 'root_part=' "$ROOTFS/usr/sbin/openwrt-install-amlogic" \
     && grep -q 'root_part=' "$ROOTFS/usr/sbin/openwrt-update-amlogic" \
+    && grep -q 'root_partuuid=' "$ROOTFS/usr/sbin/openwrt-install-amlogic" \
+    && grep -q 'root_partuuid=' "$ROOTFS/usr/sbin/openwrt-update-amlogic" \
     || { echo "校验失败：安装/升级脚本缺动态 root_part/PARTUUID 注入逻辑"; return 1; }
   [ "$(md5sum "$R/board/s905x4/rootfs/usr/sbin/openvfd-linkd" | cut -d' ' -f1)" = \
     "$(md5sum "$ROOTFS/usr/sbin/openvfd-linkd" | cut -d' ' -f1)" ] \

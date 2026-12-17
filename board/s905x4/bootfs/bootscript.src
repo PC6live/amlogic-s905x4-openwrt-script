@@ -1,8 +1,7 @@
 #
-#  SPDX-License-Identifier:	GPL-2.0+
-#	Copyright (c) 2020-2023 Devmfc
-#	Rebuild: mkimage -C none -A arm -T script -d bootscript.src bootscript
-#	Older U-Boot: max size 4k, one line per statement
+# SPDX-License-Identifier: GPL-2.0+
+# Rebuild: mkimage -C none -A arm -T script -d bootscript.src bootscript
+# Older U-Boot: max size 4k, one line per statement
 test "${devtype}" = "" && "${cmd_read}" = "" && echo "Missing boot devtype!" && exit
 test "${cmd_read}" = "" && setenv cmd_read "fatload ${devtype} ${devnum}:${distro_bootpart}"
 
@@ -24,6 +23,7 @@ setenv variant		'mainline'
 setenv bootargs_org ${bootargs}
 setenv bootargs
 setenv root_part	2
+setenv root_partuuid
 setenv fallback_root
 setenv root
 ########	  MAIN  	########
@@ -45,10 +45,14 @@ setenv rd_addr "-"
 test "${rd_img}" != "" && ${cmd_read} ${tmp_addr} "${rd_img}" && setenv rd_addr "${tmp_addr}"
 arg_name="os_img" && run cmd_var_expand
 ${cmd_read} ${os_addr} "${os_img}"
-# Resolve root= by PARTUUID of root_part on the booted media (generic for USB/eMMC/SD)
-setenv root_partuuid
-if part uuid ${devtype} ${devnum}:${root_part} root_partuuid; then
-	test "${root_partuuid}" != "" && setenv root PARTUUID=${root_partuuid}
+# Resolve root= by PARTUUID: prefer explicit root_partuuid written by installer/updater
+setenv part_uuid
+if test "${root_partuuid}" != ""; then
+	setenv root PARTUUID=${root_partuuid}
+else
+	if part uuid ${devtype} ${devnum}:${root_part} part_uuid; then
+		test "${part_uuid}" != "" && setenv root PARTUUID=${part_uuid}
+	fi
 fi
 test "${root}" = "" && test "${fallback_root}" != "" && setenv root ${fallback_root}
 test "${root}" = "" && test "${devtype}" = "usb" && setenv root /dev/sda2

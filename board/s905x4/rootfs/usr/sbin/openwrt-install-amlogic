@@ -38,18 +38,27 @@ partition_to_disk() {
 # number on this disk (resolved by bootscript via PARTUUID), fallback_root is
 # only used when U-Boot part uuid is unavailable.
 pin_emmc_root() {
-    local base_dir="${1}" fallback_dev="${2}" part_num="${3}" cfg
+    local base_dir="${1}" fallback_dev="${2}" part_num="${3}" cfg part_uuid=""
     [ -n "${part_num}" ] || error_msg "Missing root partition number."
     cfg="${base_dir}/box-config/box-vontarx4_gigabit.config"
     [ -f "${cfg}" ] || error_msg "Missing ${cfg}, cannot pin eMMC root device."
-    sed -i -E '/^cmd_pre_boot[0-9]+=/d; /^root_part=/d; /^fallback_root=/d' "${cfg}"
+    if command -v lsblk >/dev/null 2>&1; then
+        part_uuid="$(lsblk -no PARTUUID "/dev/${fallback_dev}" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+    fi
+    if [ -z "${part_uuid}" ] && command -v blkid >/dev/null 2>&1; then
+        part_uuid="$(blkid -s PARTUUID -o value "/dev/${fallback_dev}" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+    fi
+    sed -i -E '/^cmd_pre_boot[0-9]+=/d; /^root_part=/d; /^root_partuuid=/d; /^fallback_root=/d' "${cfg}"
     [ -z "$(tail -c 1 "${cfg}" 2>/dev/null)" ] || printf '\n' >>"${cfg}"
-    printf 'root_part=%s\nfallback_root=/dev/%s\n' "${part_num}" "${fallback_dev}" >>"${cfg}"
+    printf 'root_part=%s\n' "${part_num}" >>"${cfg}"
+    [ -n "${part_uuid}" ] && printf 'root_partuuid=%s\n' "${part_uuid}" >>"${cfg}"
+    printf 'fallback_root=/dev/%s\n' "${fallback_dev}" >>"${cfg}"
     grep -qxF "root_part=${part_num}" "${cfg}" \
         && grep -qxF "fallback_root=/dev/${fallback_dev}" "${cfg}" \
-        || error_msg "Failed to pin boot root (part=${part_num}, fallback=/dev/${fallback_dev}) in ${cfg}."
+        && { [ -z "${part_uuid}" ] || grep -qxF "root_partuuid=${part_uuid}" "${cfg}"; } \
+        || error_msg "Failed to pin boot root (part=${part_num}, uuid=${part_uuid:-none}, fallback=/dev/${fallback_dev}) in ${cfg}."
     sync
-    echo "Pinned boot root: PARTUUID part ${part_num} (fallback /dev/${fallback_dev})"
+    echo "Pinned boot root: PARTUUID part ${part_num} (${part_uuid:-unavailable}, fallback /dev/${fallback_dev})"
 }
 
 # Get the partition name of the root file system
