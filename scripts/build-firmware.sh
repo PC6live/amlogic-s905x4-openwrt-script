@@ -519,10 +519,18 @@ verify() {
     || { echo "校验失败：boot.config release 不是 ${KVER}"; return 1; }
   [ -f "$BOOT/box-config/box-vontarx4_gigabit.config" ] \
     || { echo "校验失败：bootfs 缺 box-vontarx4_gigabit.config"; return 1; }
-  if grep -q '^cmd_pre_boot9=' "$BOOT/box-config/box-vontarx4_gigabit.config"; then
-    echo "校验失败：镜像 box-config 不应含 cmd_pre_boot9（安装/升级时才注入）"; return 1
+  if grep -qE '^(cmd_pre_boot[0-9]+|root_part|fallback_root)=' "$BOOT/box-config/box-vontarx4_gigabit.config"; then
+    echo "校验失败：镜像 box-config 不应预置 root 注入键（安装/升级时才写入）"; return 1
   fi
   [ -f "$BOOT/bootscript" ] || { echo "校验失败：bootfs 缺 bootscript"; return 1; }
+  [ "$(md5sum "$BOOT/bootscript" | cut -d' ' -f1)" = "$(md5sum "$R/board/s905x4/bootfs/bootscript" | cut -d' ' -f1)" ] \
+    || { echo "校验失败：bootscript 与 board 版本不一致"; return 1; }
+  grep -aq 'part uuid' "$BOOT/bootscript" && grep -aq 'root_part' "$BOOT/bootscript" \
+    || { echo "校验失败：bootscript 缺 PARTUUID 根分区解析逻辑"; return 1; }
+  grep -aq 'mmcblk${devnum}p2' "$BOOT/bootscript" \
+    && { echo "校验失败：bootscript 仍用 U-Boot devnum 推导 Linux mmcblk"; return 1; }
+  [ "$(stat -c%s "$BOOT/bootscript")" -le 4096 ] \
+    || { echo "校验失败：bootscript 超过 4K 限制"; return 1; }
   [ -f "$BOOT/vmlinuz-${KVER}" ] || { echo "校验失败：bootfs 缺 vmlinuz-${KVER}"; return 1; }
   [ "$(md5sum "$BOOT/vmlinuz-${KVER}" | cut -d' ' -f1)" = "$(md5sum "$K/arch/arm64/boot/Image" | cut -d' ' -f1)" ] \
     || { echo "校验失败：vmlinuz-${KVER} 与编译产物 Image md5 不一致"; return 1; }
@@ -572,7 +580,9 @@ verify() {
   fi
   grep -q 'pin_emmc_root' "$ROOTFS/usr/sbin/openwrt-install-amlogic" \
     && grep -q 'pin_emmc_root' "$ROOTFS/usr/sbin/openwrt-update-amlogic" \
-    || { echo "校验失败：安装/升级脚本缺动态 eMMC root 注入函数"; return 1; }
+    && grep -q 'root_part=' "$ROOTFS/usr/sbin/openwrt-install-amlogic" \
+    && grep -q 'root_part=' "$ROOTFS/usr/sbin/openwrt-update-amlogic" \
+    || { echo "校验失败：安装/升级脚本缺动态 root_part/PARTUUID 注入逻辑"; return 1; }
   [ "$(md5sum "$R/board/s905x4/rootfs/usr/sbin/openvfd-linkd" | cut -d' ' -f1)" = \
     "$(md5sum "$ROOTFS/usr/sbin/openvfd-linkd" | cut -d' ' -f1)" ] \
     || { echo "校验失败：rootfs /usr/sbin/openvfd-linkd 与 board 版本不一致"; return 1; }

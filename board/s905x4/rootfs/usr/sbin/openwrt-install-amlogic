@@ -34,19 +34,22 @@ partition_to_disk() {
     esac
 }
 
-# Pin root= in the eMMC boot-partition box-config (never in the shared image copy:
-# USB boots evaluate the same file and must keep their own root).
+# Pin boot root in the eMMC p1 box-config: root_part is the target partition
+# number on this disk (resolved by bootscript via PARTUUID), fallback_root is
+# only used when U-Boot part uuid is unavailable.
 pin_emmc_root() {
-    local base_dir="${1}" root_part="${2}" cfg
+    local base_dir="${1}" fallback_dev="${2}" part_num="${3}" cfg
+    [ -n "${part_num}" ] || error_msg "Missing root partition number."
     cfg="${base_dir}/box-config/box-vontarx4_gigabit.config"
     [ -f "${cfg}" ] || error_msg "Missing ${cfg}, cannot pin eMMC root device."
-    sed -i -E '/^cmd_pre_boot[0-9]+=/d' "${cfg}"
+    sed -i -E '/^cmd_pre_boot[0-9]+=/d; /^root_part=/d; /^fallback_root=/d' "${cfg}"
     [ -z "$(tail -c 1 "${cfg}" 2>/dev/null)" ] || printf '\n' >>"${cfg}"
-    printf 'cmd_pre_boot9=setenv root /dev/%s\n' "${root_part}" >>"${cfg}"
-    grep -qxF "cmd_pre_boot9=setenv root /dev/${root_part}" "${cfg}" \
-        || error_msg "Failed to pin root /dev/${root_part} in ${cfg}."
+    printf 'root_part=%s\nfallback_root=/dev/%s\n' "${part_num}" "${fallback_dev}" >>"${cfg}"
+    grep -qxF "root_part=${part_num}" "${cfg}" \
+        && grep -qxF "fallback_root=/dev/${fallback_dev}" "${cfg}" \
+        || error_msg "Failed to pin boot root (part=${part_num}, fallback=/dev/${fallback_dev}) in ${cfg}."
     sync
-    echo "Pinned eMMC boot root: /dev/${root_part}"
+    echo "Pinned boot root: PARTUUID part ${part_num} (fallback /dev/${fallback_dev})"
 }
 
 # Get the partition name of the root file system
@@ -571,7 +574,7 @@ while [ $i -le $max_try ]; do
             # This p1 copy is only used when booting from eMMC, so pin the detected
             # eMMC device root here (never hardcode mmcblk2: enumeration is dynamic).
             if [[ -f "box-config/box-vontarx4_gigabit.config" ]]; then
-                pin_emmc_root "." "${EMMC_NAME}p2"
+                pin_emmc_root "." "${EMMC_NAME}p2" 2
             fi
         fi
 

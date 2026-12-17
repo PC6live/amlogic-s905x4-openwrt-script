@@ -27,18 +27,21 @@ error_msg() {
     exit 1
 }
 
-# Pin root= in eMMC p1 box-config (dynamic partition name, never hardcoded mmcblk2).
+# Pin boot root in eMMC p1 box-config: bootscript resolves root PARTUUID from
+# root_part (2 or 3); fallback_root is only used if U-Boot part uuid is unavailable.
 pin_emmc_root() {
-    local base_dir="${1}" root_part="${2}" cfg
+    local base_dir="${1}" fallback_dev="${2}" part_num="${3}" cfg
+    [ -n "${part_num}" ] || error_msg "Missing root partition number."
     cfg="${base_dir}/box-config/box-vontarx4_gigabit.config"
     [ -f "${cfg}" ] || error_msg "Missing ${cfg} after boot partition update!"
-    sed -i -E '/^cmd_pre_boot[0-9]+=/d' "${cfg}"
+    sed -i -E '/^cmd_pre_boot[0-9]+=/d; /^root_part=/d; /^fallback_root=/d' "${cfg}"
     [ -z "$(tail -c 1 "${cfg}" 2>/dev/null)" ] || printf '\n' >>"${cfg}"
-    printf 'cmd_pre_boot9=setenv root /dev/%s\n' "${root_part}" >>"${cfg}"
-    grep -qxF "cmd_pre_boot9=setenv root /dev/${root_part}" "${cfg}" \
-        || error_msg "Failed to pin root /dev/${root_part} in ${cfg}."
+    printf 'root_part=%s\nfallback_root=/dev/%s\n' "${part_num}" "${fallback_dev}" >>"${cfg}"
+    grep -qxF "root_part=${part_num}" "${cfg}" \
+        && grep -qxF "fallback_root=/dev/${fallback_dev}" "${cfg}" \
+        || error_msg "Failed to pin boot root (part=${part_num}, fallback=/dev/${fallback_dev}) in ${cfg}."
     sync
-    echo "Boot root pinned to /dev/${root_part}"
+    echo "Boot root pinned: PARTUUID part ${part_num} (fallback /dev/${fallback_dev})"
 }
 
 # Get the partition name of the /boot file system
@@ -970,7 +973,8 @@ sync
 
 # S905X4: pin root= to the newly written rootfs partition in eMMC p1 box-config.
 # bootscript reads this file on devmfc boot scheme; injection must happen after /boot is populated.
-pin_emmc_root "/boot" "${NEW_ROOT_NAME}"
+NEW_ROOT_PART_NUM="${NEW_ROOT_NAME##*[!0-9]}"
+pin_emmc_root "/boot" "${NEW_ROOT_NAME}" "${NEW_ROOT_PART_NUM}"
 
 echo "Update boot parameters ... "
 if [ -f /tmp/uEnv.txt ]; then
