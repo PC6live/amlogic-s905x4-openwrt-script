@@ -21,7 +21,7 @@ index cddc274..1941b1e 100644
  # CONFIG_PACKAGE_luci-i18n-firewall-ar is not set
  # CONFIG_PACKAGE_luci-i18n-firewall-bg is not set
 diff --git a/config/imagebuilder/imagebuilder.sh b/config/imagebuilder/imagebuilder.sh
-index ecec54d..31ce0f4 100755
+index ecec54d..58729b6 100755
 --- a/config/imagebuilder/imagebuilder.sh
 +++ b/config/imagebuilder/imagebuilder.sh
 @@ -68,12 +68,16 @@ download_imagebuilder() {
@@ -45,9 +45,18 @@ index ecec54d..31ce0f4 100755
      curl -fsSOL ${download_file}
      [[ "${?}" -eq "0" ]] || error_msg "Failed to download: [ ${download_file} ]"
  
-@@ -104,7 +108,15 @@ adjust_settings() {
+@@ -103,8 +107,24 @@ adjust_settings() {
+         error_msg "No .config file found in [ ${download_file} ]."
      fi
  
++    # Fix apk-tools 3 ABI-tag parsing in ImageBuilder Makefile:
++    # query prints "Tags: openwrt:abiversion=X openwrt:section=Y"; upstream awk -F=
++    # yields "X openwrt:section", injecting bogus package openwrt:section into world.
++    if grep -q 'grep openwrt:abiversion' Makefile 2>/dev/null; then
++        sed -i "s#grep openwrt:abiversion.*#grep -o 'openwrt:abiversion=[^ ]*' | cut -d= -f2 | head -n1#" Makefile
++        echo -e "${INFO} Fixed apk ABI suffix parsing in ImageBuilder Makefile"
++    fi
++
      # For other files
 -    # ......
 +    # Use package mirror if IB_MIRROR is set
@@ -62,7 +71,7 @@ index ecec54d..31ce0f4 100755
  
      sync && sleep 3
      echo -e "${INFO} [ ${imagebuilder_path} ] directory contents: \n$(ls -lh . 2>/dev/null)"
-@@ -122,16 +134,103 @@ custom_packages() {
+@@ -122,16 +142,103 @@ custom_packages() {
      cd packages
  
      # Download luci-app-amlogic
@@ -171,7 +180,7 @@ index ecec54d..31ce0f4 100755
      done
  
      # Download other luci-app-xxx
-@@ -202,13 +301,13 @@ rebuild_firmware() {
+@@ -202,13 +309,13 @@ rebuild_firmware() {
      # Selecting default packages, lib, theme, app and i18n, etc.
      my_packages="\
          acpid attr base-files bash bc blkid block-mount blockd bsdtar btrfs-progs busybox bzip2 \
