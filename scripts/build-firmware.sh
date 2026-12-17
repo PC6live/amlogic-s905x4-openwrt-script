@@ -4,7 +4,8 @@
 # 用法：普通用户运行 ./scripts/build-firmware.sh   （内核编译禁止 root；
 #       imagebuilder/remake 内部用免密 sudo）。日志默认 <仓库>/build-firmware.log。
 # 流程：机器环境校验/补装 -> 仓库依赖校验/下载 -> 应用脚本补丁 -> 编译/校验/输出。
-# 交付：默认只输出本地固件路径与 md5；加 --deliver 才复制到宿主机 Downloads（WSL 可选）。
+# 交付：默认只输出本地 out 路径与 md5；加 --deliver 才移动到宿主机 Downloads（WSL）
+#       或本机 ~/Downloads，并移除 out 源文件（只占一处空间）。out 与下载目录各保留最近 5 份。
 # 增量：--from N 从第 N 阶段续跑（之前阶段须已有产物）；--skip "1 2 3" 跳过指定阶段。
 #       亦可用环境变量 FROM_STAGE / SKIP_STAGES。例：只改了内核 → --skip 5（rootfs 不变，仍重打包）。
 # 选源：--probe-mirror 只测速选源并缓存（/tmp/s905x4-ib-mirror），不构建；不加则由缓存复用或首次自动测速。
@@ -93,6 +94,10 @@ pick_mirror() {
   echo "$best"
 }
 TOTAL=9; STAGE=0; DEST=""; LOCAL=""; MD5=""; SECONDS=0
+KEEP_IMAGES=5
+OUT_DIR="$A/openwrt/out"
+HOST_DOWNLOAD_DIR="${HOST_DOWNLOAD_DIR:-/mnt/c/Users/Administrator/Downloads}"
+LOCAL_DOWNLOAD_DIR="${LOCAL_DOWNLOAD_DIR:-${HOME:-$R}/Downloads}"
 
 # ---- 增量开关：--from N 续跑 / --skip "a b c" 跳过（亦支持同名环境变量）----
 FROM_STAGE="${FROM_STAGE:-1}"
@@ -610,12 +615,35 @@ verify() {
   echo "校验 OK（overlay/补丁无漂移；image：bootfs 内核/DTB md5、box-config 注入点、rootfs 版本/模块 ABI、板级脚本/备份表/inittab/镜像源）"
 }
 
+# 只维护本项目的规范命名固件，每个目录只保留最近 KEEP_IMAGES 份
+prune_firmware_dir() {
+  local dir="${1:-}" keep="$KEEP_IMAGES" name ts idx=0 target
+  [ -n "$dir" ] && [ -d "$dir" ] || return 0
+  while IFS=$'\t' read -r ts name; do
+    [ -n "$name" ] || continue
+    idx=$((idx + 1))
+    [ "$idx" -le "$keep" ] && continue
+    target="$dir/$name"
+    if ! rm -f -- "$target" 2>/dev/null; then
+      sudo -n rm -f -- "$target" || echo "  警告：无法清理旧固件 $target" >&2
+    fi
+    echo "  [保留${keep}份] 已清理旧固件：$target"
+  done < <(
+    find "$dir" -maxdepth 1 -type f -name '*.img.gz' -printf '%f\n' 2>/dev/null |
+    while IFS= read -r name; do
+      [[ "$name" =~ ^openwrt_(official_)?amlogic_s905x4_k[0-9.]+_[0-9]{8}-[0-9]{4}\.img\.gz$ ]] || continue
+      ts="${name%.img.gz}"; ts="${ts##*_}"
+      printf '%s\t%s\n' "$ts" "$name"
+    done | sort -r
+  )
+}
+
 deliver() {
-  local IMG NAME HOST_DIR
+  local IMG NAME DL_DIR SRC_MD5 DST_MD5
   IMG=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
   [ -n "$IMG" ] || { echo "未找到 img.gz"; return 1; }
   NAME="$(basename "$IMG")"
-  # 镜像名由 remake 打包时一次性生成单一时间戳 _YYYYMMDD-HHMM；交付只原样复制，不追加时间戳、不改名
+  # 镜像名由 remake 打包时一次性生成单一时间戳 _YYYYMMDD-HHMM；交付只原样移动，不追加时间戳、不改名
   if ! [[ "$NAME" =~ ^openwrt_(official_)?amlogic_s905x4_k[0-9.]+_[0-9]{8}-[0-9]{4}\.img\.gz$ ]]; then
     echo "镜像名不符合单一时间戳规范：$NAME（需重跑打包阶段生成规范文件名，禁止交付阶段改名）" >&2
     return 1
@@ -624,15 +652,34 @@ deliver() {
   DEST="$IMG"
   MD5=$(md5sum "$LOCAL" | cut -d' ' -f1)
   if [ "$DELIVER_HOST" -eq 1 ]; then
-    HOST_DIR="${HOST_DOWNLOAD_DIR:-/mnt/c/Users/Administrator/Downloads}"
-    [ -d "$HOST_DIR" ] || { echo "宿主机目录不存在：$HOST_DIR（非 WSL 请勿加 --deliver）" >&2; return 1; }
-    DEST="${HOST_DIR}/${NAME}"
+    if [ -n "${DOWNLOAD_DIR:-}" ]; then
+      DL_DIR="$DOWNLOAD_DIR"
+    elif [ -d "$HOST_DOWNLOAD_DIR" ]; then
+      DL_DIR="$HOST_DOWNLOAD_DIR"
+    else
+      DL_DIR="$LOCAL_DOWNLOAD_DIR"
+    fi
+    mkdir -p -- "$DL_DIR" 2>/dev/null || sudo -n mkdir -p -- "$DL_DIR"
+    [ -d "$DL_DIR" ] || { echo "无法创建下载目录：$DL_DIR" >&2; return 1; }
+    DEST="${DL_DIR}/${NAME}"
+    SRC_MD5="$MD5"
     cp "$IMG" "$DEST" 2>/dev/null || { sudo -n cp "$IMG" "$DEST"; sudo -n chown "$(id -un)" "$DEST"; }
-    MD5=$(md5sum "$DEST" | cut -d' ' -f1)
-    echo "宿主机副本：$DEST"
+    DST_MD5=$(md5sum "$DEST" 2>/dev/null | cut -d' ' -f1)
+    if [ "$DST_MD5" != "$SRC_MD5" ]; then
+      echo "交付校验失败：$DEST md5 不一致，保留 out 源文件" >&2; return 1
+    fi
+    MD5="$DST_MD5"
+    if ! rm -f -- "$IMG" 2>/dev/null; then
+      sudo -n rm -f -- "$IMG" || { echo "无法移除 out 源文件：$IMG" >&2; return 1; }
+    fi
+    echo "已移动到下载目录（out 已移除）：$DEST"
   else
-    echo "未指定 --deliver，仅输出本地固件：$LOCAL"
+    echo "未指定 --deliver，固件保留在 out：$LOCAL"
   fi
+  prune_firmware_dir "$OUT_DIR"
+  prune_firmware_dir "$HOST_DOWNLOAD_DIR"
+  [ "$LOCAL_DOWNLOAD_DIR" != "$HOST_DOWNLOAD_DIR" ] && prune_firmware_dir "$LOCAL_DOWNLOAD_DIR"
+  [ -n "${DOWNLOAD_DIR:-}" ] && [ "$DOWNLOAD_DIR" != "$HOST_DOWNLOAD_DIR" ] && [ "$DOWNLOAD_DIR" != "$LOCAL_DOWNLOAD_DIR" ] && prune_firmware_dir "$DOWNLOAD_DIR"
   printf 'LOCAL=%q\nDEST=%q\nMD5=%q\n' "$LOCAL" "$DEST" "$MD5" > "$STATE"
   echo "IMG=$IMG"; echo "LOCAL=$LOCAL"; echo "DEST=$DEST"; echo "MD5=$MD5"
 }
@@ -669,17 +716,14 @@ run_step "重建 rootfs（ip-full）"    rebuild_rootfs pkg
 run_step "remake 打包固件"           package
 run_step "离线校验"                  verify
 run_step "日志审计"                  log_audit
-run_step "输出产物（可选复制宿主机）" deliver
+run_step "输出产物（保留 out / 移动到下载）" deliver
 
 printf '\n\033[1;32m==== 全部完成（总耗时 %ds）====\033[0m\n' "$SECONDS"
 [ -s "$STATE" ] && . "$STATE"
-if [ -z "${LOCAL:-}" ]; then
-  LOCAL=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
-  [ -n "$LOCAL" ] && MD5=$(md5sum "$LOCAL" | cut -d' ' -f1)
+if [ -z "${DEST:-}" ] && [ -n "${LOCAL:-}" ]; then DEST="$LOCAL"; fi
+if [ -z "${DEST:-}" ]; then
+  DEST=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+  [ -n "$DEST" ] && MD5=$(md5sum "$DEST" | cut -d' ' -f1)
 fi
-if [ -n "${DEST:-}" ] && [ "$DEST" != "${LOCAL:-}" ]; then
-  printf '本地固件: %s\n宿主机副本: %s\nMD5 : %s\n日志: %s\n' "$LOCAL" "$DEST" "${MD5:-—}" "$LOG"
-else
-  printf '固件: %s\nMD5 : %s\n日志: %s\n' "${LOCAL:-（未找到产物，见日志）}" "${MD5:-—}" "$LOG"
-fi
+printf '固件: %s\nMD5 : %s\n日志: %s\n' "${DEST:-（未找到产物，见日志）}" "${MD5:-—}" "$LOG"
 printf '上机验证清单见 MIGRATION.md §7（USB 启动 / eth 图标插拔 / thermal 温度 / 官方 kmod ABI / eMMC 冷启动）。\n'

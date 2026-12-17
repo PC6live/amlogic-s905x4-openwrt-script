@@ -72,9 +72,10 @@ v25.12.6 source, pinned ophub), applies the repo patches idempotently, then
 drives kernel build, ABI check, staging tarballs, board-overlay sync,
 ImageBuilder rootfs rebuild, `remake` packaging, offline verify, log audit and
 local artifact output. It shows only stage progress on the console while
-writing full output to `build-firmware.log`. The host copy to `Downloads/` is
-optional (WSL only): pass `--deliver` to copy the already-named image as-is;
-otherwise only the local path and md5 are printed.
+writing full output to `build-firmware.log`. By default the image stays in the
+out directory; pass `--deliver` to move it as-is to the host `Downloads/` (WSL)
+or local `~/Downloads/` and remove the out copy so only one copy uses space.
+The script keeps the newest 5 images in out and in the download directory.
 
 Manual dependency equivalents (the script now bootstraps these automatically):
 
