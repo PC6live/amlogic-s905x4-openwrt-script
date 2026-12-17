@@ -575,6 +575,16 @@ verify() {
       || [ -e "$ROOTFS/etc/init.d/frpc" ] || [ -e "$ROOTFS/etc/init.d/frps" ]; then
     echo "校验失败：frp 已默认禁用，rootfs 不应包含 frpc/frps"; return 1
   fi
+  [ -d "$ROOTFS/www/luci-static/argon" ] && [ -f "$ROOTFS/etc/config/argon" ] \
+    && [ -f "$ROOTFS/lib/apk/packages/luci-theme-argon.list" ] \
+    || { echo "校验失败：rootfs 缺 argon 主题资源或包记录"; return 1; }
+  [ -x "$ROOTFS/etc/uci-defaults/98-argon-theme" ] \
+    || { echo "校验失败：rootfs 缺可执行 /etc/uci-defaults/98-argon-theme"; return 1; }
+  [ "$(md5sum "$R/board/s905x4/rootfs/etc/uci-defaults/98-argon-theme" | cut -d' ' -f1)" = \
+    "$(md5sum "$ROOTFS/etc/uci-defaults/98-argon-theme" | cut -d' ' -f1)" ] \
+    || { echo "校验失败：98-argon-theme 与 board 版本不一致"; return 1; }
+  sh -n "$ROOTFS/etc/uci-defaults/98-argon-theme" \
+    || { echo "校验失败：98-argon-theme 语法错误"; return 1; }
   local f b
   for f in "$R"/board/s905x4/rootfs/usr/sbin/openwrt-*; do
     b=$(basename "$f")
@@ -619,7 +629,7 @@ verify() {
 
   verify_cleanup
   trap - EXIT
-  echo "校验 OK（overlay/补丁无漂移；image：bootfs 内核/DTB md5、box-config 注入点、rootfs 版本/模块 ABI、板级脚本/备份表/inittab/镜像源）"
+  echo "校验 OK（overlay/补丁无漂移；image：bootfs 内核/DTB md5、box-config 注入点、rootfs 版本/模块 ABI、板级脚本/备份表/inittab/Argon 主题/镜像源）"
 }
 
 # 只维护本项目的规范命名固件，每个目录只保留最近 KEEP_IMAGES 份

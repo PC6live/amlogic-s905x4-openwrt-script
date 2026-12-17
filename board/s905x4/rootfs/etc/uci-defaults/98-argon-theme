@@ -1,0 +1,8 @@
+#!/bin/sh
+# 默认使用 Argon 主题；主题资源不存在时保持原主题作为回退。
+[ -d /www/luci-static/argon ] || exit 0
+uci -q set luci.themes.Argon='/luci-static/argon'
+uci -q set luci.main.mediaurlbase='/luci-static/argon'
+uci commit luci
+rm -rf /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null
+exit 0
