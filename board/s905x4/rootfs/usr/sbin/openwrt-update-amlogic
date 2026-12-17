@@ -27,6 +27,20 @@ error_msg() {
     exit 1
 }
 
+# Pin root= in eMMC p1 box-config (dynamic partition name, never hardcoded mmcblk2).
+pin_emmc_root() {
+    local base_dir="${1}" root_part="${2}" cfg
+    cfg="${base_dir}/box-config/box-vontarx4_gigabit.config"
+    [ -f "${cfg}" ] || error_msg "Missing ${cfg} after boot partition update!"
+    sed -i -E '/^cmd_pre_boot[0-9]+=/d' "${cfg}"
+    [ -z "$(tail -c 1 "${cfg}" 2>/dev/null)" ] || printf '\n' >>"${cfg}"
+    printf 'cmd_pre_boot9=setenv root /dev/%s\n' "${root_part}" >>"${cfg}"
+    grep -qxF "cmd_pre_boot9=setenv root /dev/${root_part}" "${cfg}" \
+        || error_msg "Failed to pin root /dev/${root_part} in ${cfg}."
+    sync
+    echo "Boot root pinned to /dev/${root_part}"
+}
+
 # Get the partition name of the /boot file system
 get_boot_partition_name() {
     local paths="/boot"
@@ -238,11 +252,11 @@ fi
 # Find the partition where root is located
 ROOT_PTNAME="$(get_root_partition_name)"
 
-# Find the disk where the partition is located, only supports mmcblk?p? sd?? hd?? vd?? and other formats
+# Find the disk where the partition is located (support mmcblk2p2 / mmcblk1p2 / sda2 and multi-digit indexes)
 case ${ROOT_PTNAME} in
-mmcblk?p[1-4])
-    EMMC_NAME=$(echo ${ROOT_PTNAME} | awk '{print substr($1, 1, length($1)-2)}')
-    if lsblk -l -o NAME | grep "${EMMC_NAME}boot0" >/dev/null; then
+mmcblk*p[0-9]*)
+    EMMC_NAME="${ROOT_PTNAME%p*}"
+    if lsblk -l -o NAME | awk '{print $1}' | grep -qx "${EMMC_NAME}boot0"; then
         ROOT_DISK_TYPE="EMMC"
     else
         ROOT_DISK_TYPE="SD"
@@ -250,8 +264,8 @@ mmcblk?p[1-4])
     PARTITION_NAME="p"
     LB_PRE="${ROOT_DISK_TYPE}_"
     ;;
-[hsv]d[a-z][1-4])
-    EMMC_NAME=$(echo ${ROOT_PTNAME} | awk '{print substr($1, 1, length($1)-1)}')
+[hsv]d[a-z][0-9]*)
+    EMMC_NAME="${ROOT_PTNAME%%[0-9]*}"
     ROOT_DISK_TYPE="USB"
     PARTITION_NAME=""
     LB_PRE="${ROOT_DISK_TYPE}_"
@@ -605,7 +619,7 @@ function check_and_fix_partition() {
 }
 
 # check if need fix partition
-if [ "${NEW_ROOT_NAME}" == "mmcblk2p2" ]; then
+if [ "${NEW_ROOT_NAME}" == "${EMMC_NAME}${PARTITION_NAME}2" ]; then
     if [ "${MYDEVICE_NAME}" == "Phicomm N1" ] || [ "${MYDEVICE_NAME}" == "Octopus Planet" ]; then
         # 最新研究结果:
         #     Phicomm N1当采用官方 "天天链" 固件底包时，
@@ -956,14 +970,7 @@ sync
 
 # S905X4: pin root= to the newly written rootfs partition in eMMC p1 box-config.
 # bootscript reads this file on devmfc boot scheme; injection must happen after /boot is populated.
-if [ ! -f /boot/box-config/box-vontarx4_gigabit.config ]; then
-    error_msg "Missing /boot/box-config/box-vontarx4_gigabit.config after boot partition update!"
-fi
-sed -i -E '/^cmd_pre_boot[0-9]+=.*mmcblk/d' /boot/box-config/box-vontarx4_gigabit.config
-sed -i -E '/^cmd_pre_boot9=/d' /boot/box-config/box-vontarx4_gigabit.config
-echo "cmd_pre_boot9=setenv root /dev/${NEW_ROOT_NAME}" >> /boot/box-config/box-vontarx4_gigabit.config
-sync
-echo "Boot root pinned to /dev/${NEW_ROOT_NAME}"
+pin_emmc_root "/boot" "${NEW_ROOT_NAME}"
 
 echo "Update boot parameters ... "
 if [ -f /tmp/uEnv.txt ]; then

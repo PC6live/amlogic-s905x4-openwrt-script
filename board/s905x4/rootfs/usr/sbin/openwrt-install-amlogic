@@ -23,6 +23,32 @@ error_msg() {
     exit 1
 }
 
+# Get the disk device name from a partition name (mmcblk2p2 -> mmcblk2, sda2 -> sda)
+partition_to_disk() {
+    local part="${1##*/}"
+    case "${part}" in
+        mmcblk*p[0-9]*) echo "${part%p[0-9]*}" ;;
+        [shv]d[a-z][0-9]*) echo "${part%%[0-9]*}" ;;
+        nvme*n*p[0-9]*) echo "${part%p[0-9]*}" ;;
+        *) echo "${part}" | sed -E 's/p?[0-9]+$//' ;;
+    esac
+}
+
+# Pin root= in the eMMC boot-partition box-config (never in the shared image copy:
+# USB boots evaluate the same file and must keep their own root).
+pin_emmc_root() {
+    local base_dir="${1}" root_part="${2}" cfg
+    cfg="${base_dir}/box-config/box-vontarx4_gigabit.config"
+    [ -f "${cfg}" ] || error_msg "Missing ${cfg}, cannot pin eMMC root device."
+    sed -i -E '/^cmd_pre_boot[0-9]+=/d' "${cfg}"
+    [ -z "$(tail -c 1 "${cfg}" 2>/dev/null)" ] || printf '\n' >>"${cfg}"
+    printf 'cmd_pre_boot9=setenv root /dev/%s\n' "${root_part}" >>"${cfg}"
+    grep -qxF "cmd_pre_boot9=setenv root /dev/${root_part}" "${cfg}" \
+        || error_msg "Failed to pin root /dev/${root_part} in ${cfg}."
+    sync
+    echo "Pinned eMMC boot root: /dev/${root_part}"
+}
+
 # Get the partition name of the root file system
 get_root_partition_name() {
     local paths=("/" "/overlay" "/rom")
@@ -84,25 +110,28 @@ fi
 
 # Find the device name of /
 root_devname="$(get_root_partition_name)"
-# Strip the partition suffix (mmcblk2p2 -> mmcblk2, sda2 -> sda) so the eMMC check
-# compares against the disk device and not against a partition name.
-root_diskname="${root_devname%[0-9]}"
-root_diskname="${root_diskname%p}"
+# Compare against the disk device (not the partition) so running from eMMC is rejected.
+root_diskname="$(partition_to_disk "${root_devname}")"
 if lsblk -l -o NAME | awk '{print $1}' | grep -qx "${root_diskname}boot0"; then
     error_msg "you are running in emmc mode, please boot system with usb or tf card!"
 fi
 
-install_emmc="$(lsblk -l -o NAME | grep -oE '(mmcblk[0-9]?boot0)' | sed "s/boot0//g")"
-if [[ "${install_emmc}" == "" ]]; then
+# Detect the eMMC user device dynamically from its boot0 hardware partition
+# (e.g. mmcblk2boot0 -> mmcblk2; the Linux mmcblk index can vary by kernel).
+install_emmc="$(lsblk -l -o NAME | awk '$1 ~ /^mmcblk[0-9]+boot0$/ {sub(/boot0$/, "", $1); print $1; exit}')"
+if [[ -z "${install_emmc}" ]]; then
     error_msg "No emmc can be found to install the openwrt system!"
 fi
 
 # EMMC DEVICE NAME
 EMMC_NAME="${install_emmc}"
 EMMC_DEVPATH="/dev/${EMMC_NAME}"
-echo ${EMMC_DEVPATH}
-EMMC_SIZE=$(lsblk -l -b -o NAME,SIZE | grep ${EMMC_NAME} | sort | uniq | head -n1 | awk '{print $2}')
+echo "${EMMC_DEVPATH}"
+EMMC_SIZE=$(lsblk -l -b -o NAME,SIZE | awk -v d="${EMMC_NAME}" '$1 == d {print $2; exit}')
 echo "${EMMC_NAME} : ${EMMC_SIZE} bytes"
+for emmc_part in 1 2 3 4; do
+    [ -b "/dev/${EMMC_NAME}p${emmc_part}" ] || error_msg "eMMC partition /dev/${EMMC_NAME}p${emmc_part} is missing!"
+done
 
 ROOT_NAME=$(lsblk -l -o NAME,MAJ:MIN,MOUNTPOINT | grep -e '/$' | awk '{print $1}')
 echo "ROOTFS: ${ROOT_NAME}"
@@ -536,16 +565,13 @@ while [ $i -le $max_try ]; do
         rm -rf /boot/'System Volume Information/'
         (cd /boot && tar cf - .) | tar xf -
         sync
-        if [[ "${AMLOGIC_SOC}" == "s905x4" ]]; then
+        if [[ "${AMLOGIC_SOC}" == "s905x4" || -f "box-config/box-vontarx4_gigabit.config" ]]; then
             [[ -f "bootscript" && -f "boot.config" ]] || error_msg "bootscript/boot.config missing in /boot, installation aborted."
 
-            # This p1 copy is only used when booting from eMMC, so pin the root device here.
-            # Doing it in the shared box-config is not safe: U-Boot evaluates it on USB boots
-            # too and the ${devtype} test mis-fires (USB boot then mounts the eMMC root).
+            # This p1 copy is only used when booting from eMMC, so pin the detected
+            # eMMC device root here (never hardcode mmcblk2: enumeration is dynamic).
             if [[ -f "box-config/box-vontarx4_gigabit.config" ]]; then
-                sed -i -E '/^cmd_pre_boot[0-9]+=.*mmcblk/d' box-config/box-vontarx4_gigabit.config
-                echo "cmd_pre_boot9=setenv root /dev/mmcblk2p2" >>box-config/box-vontarx4_gigabit.config
-                sync
+                pin_emmc_root "." "${EMMC_NAME}p2"
             fi
         fi
 

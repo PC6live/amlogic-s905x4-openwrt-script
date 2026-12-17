@@ -566,6 +566,13 @@ verify() {
       || { echo "校验失败：rootfs /usr/sbin/$b 与 board 版本不一致"; return 1; }
     bash -n "$ROOTFS/usr/sbin/$b" || { echo "校验失败：rootfs /usr/sbin/$b 语法错误"; return 1; }
   done
+  if grep -qE 'setenv root /dev/mmcblk[0-9]' \
+      "$ROOTFS/usr/sbin/openwrt-install-amlogic" "$ROOTFS/usr/sbin/openwrt-update-amlogic"; then
+    echo "校验失败：安装/升级脚本仍硬编码 root 注入设备名"; return 1
+  fi
+  grep -q 'pin_emmc_root' "$ROOTFS/usr/sbin/openwrt-install-amlogic" \
+    && grep -q 'pin_emmc_root' "$ROOTFS/usr/sbin/openwrt-update-amlogic" \
+    || { echo "校验失败：安装/升级脚本缺动态 eMMC root 注入函数"; return 1; }
   [ "$(md5sum "$R/board/s905x4/rootfs/usr/sbin/openvfd-linkd" | cut -d' ' -f1)" = \
     "$(md5sum "$ROOTFS/usr/sbin/openvfd-linkd" | cut -d' ' -f1)" ] \
     || { echo "校验失败：rootfs /usr/sbin/openvfd-linkd 与 board 版本不一致"; return 1; }
