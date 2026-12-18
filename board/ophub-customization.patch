@@ -1,5 +1,5 @@
 diff --git a/config/imagebuilder/config b/config/imagebuilder/config
-index cddc274..9e086db 100644
+index cddc274..542ba24 100644
 --- a/config/imagebuilder/config
 +++ b/config/imagebuilder/config
 @@ -36,14 +36,14 @@
@@ -57,13 +57,45 @@ index cddc274..9e086db 100644
  # CONFIG_PACKAGE_luci-i18n-frps-zh-tw is not set
  # CONFIG_PACKAGE_luci-i18n-package-manager-ar is not set
  # CONFIG_PACKAGE_luci-i18n-package-manager-bg is not set
+@@ -528,3 +531,21 @@ CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y
+ # 4. Other Configuration
+ CONFIG_BUSYBOX_DEFAULT_FALLOCATE=y
+ # end of 4. Other Configuration
++
++#
++# 5. GPU / Mesa (Panfrost render node + EGL/GLES)
++CONFIG_PACKAGE_libdrm=y
++CONFIG_PACKAGE_libmesa-panfrost=y
++# end of 5. GPU / Mesa
++
++#
++# 6. Proxy / VPN (honk + doona, EasyTier)
++CONFIG_PACKAGE_honk=y
++CONFIG_PACKAGE_luci-app-honk=y
++CONFIG_PACKAGE_luci-i18n-daeuniverse-zh-cn=y
++CONFIG_PACKAGE_luci-lib-daeuniverse=y
++CONFIG_PACKAGE_vmlinux-btf-builtin=y
++CONFIG_PACKAGE_easytier=y
++CONFIG_PACKAGE_luci-app-easytier=y
++CONFIG_PACKAGE_luci-i18n-easytier-zh-cn=y
++# end of 6. Proxy / VPN
 diff --git a/config/imagebuilder/imagebuilder.sh b/config/imagebuilder/imagebuilder.sh
-index ecec54d..a322f5d 100755
+index ecec54d..89912fc 100755
 --- a/config/imagebuilder/imagebuilder.sh
 +++ b/config/imagebuilder/imagebuilder.sh
-@@ -68,12 +68,16 @@ download_imagebuilder() {
+@@ -67,13 +67,26 @@ download_imagebuilder() {
+     cd ${make_path}
      echo -e "${STEPS} Downloading OpenWrt ImageBuilder..."
  
++    # Preserve the downloaded APK cache outside imagebuilder/, which is removed after each build.
++    local dl_cache="${IB_DL_CACHE:-${make_path}/.imagebuilder-dl-cache}"
++    mkdir -p "${dl_cache}" || error_msg "Failed to create ImageBuilder dl cache: [ ${dl_cache} ]"
++    dl_cache="$(cd "${dl_cache}" && pwd)"
++    if [[ -d "${imagebuilder_path}/dl" && ! -L "${imagebuilder_path}/dl" ]]; then
++        cp -an "${imagebuilder_path}/dl/." "${dl_cache}/" 2>/dev/null || true
++    fi
++    rm -rf "${imagebuilder_path}"
++
      # Downloading imagebuilder files
 -    if [[ "${op_sourse}" == "immortalwrt" ]]; then
 -        download_url="downloads.immortalwrt.org"
@@ -82,7 +114,18 @@ index ecec54d..a322f5d 100755
      curl -fsSOL ${download_file}
      [[ "${?}" -eq "0" ]] || error_msg "Failed to download: [ ${download_file} ]"
  
-@@ -103,8 +107,24 @@ adjust_settings() {
+@@ -81,6 +94,10 @@ download_imagebuilder() {
+     tar -I zstd -xvf *-imagebuilder-*.tar.zst -C . && sync && rm -f *-imagebuilder-*.tar.zst
+     mv -f *-imagebuilder-* ${openwrt_dir}
+ 
++    rm -rf "${imagebuilder_path}/dl"
++    ln -sfn "${dl_cache}" "${imagebuilder_path}/dl"
++    echo -e "${INFO} ImageBuilder APK cache: [ ${dl_cache} ]"
++
+     sync && sleep 3
+     echo -e "${INFO} [ ${make_path} ] directory contents: \n$(ls -lh . 2>/dev/null)"
+ }
+@@ -103,8 +120,24 @@ adjust_settings() {
          error_msg "No .config file found in [ ${download_file} ]."
      fi
  
@@ -108,9 +151,32 @@ index ecec54d..a322f5d 100755
  
      sync && sleep 3
      echo -e "${INFO} [ ${imagebuilder_path} ] directory contents: \n$(ls -lh . 2>/dev/null)"
-@@ -122,16 +142,128 @@ custom_packages() {
+@@ -121,17 +154,233 @@ custom_packages() {
+     [[ -d "packages" ]] || mkdir packages
      cd packages
  
++    # Persistent cache for pinned/custom external packages (survives imagebuilder/ cleanup).
++    local pkg_cache="${IB_PKG_CACHE:-${make_path}/.imagebuilder-packages-cache}"
++    local asset_cache="${IB_ASSET_CACHE:-${make_path}/.imagebuilder-asset-cache}"
++    mkdir -p "${pkg_cache}" "${asset_cache}" || error_msg "Failed to create external package caches."
++    cached_pkg_get() { # $1=filename [$2=expected sha256]
++        local f="$1" want="${2:-}" got
++        [[ -s "${pkg_cache}/${f}" ]] || return 1
++        if [[ -n "${want}" ]]; then
++            got="$(sha256sum "${pkg_cache}/${f}" | awk '{print $1}')"
++            if [[ "${got}" != "${want}" ]]; then
++                rm -f "${pkg_cache}/${f}"
++                return 1
++            fi
++        fi
++        cp -f "${pkg_cache}/${f}" "./${f}" || return 1
++        echo -e "${INFO} Reused cached package [ ${f} ]."
++        return 0
++    }
++    cached_pkg_save() {
++        cp -f "./$1" "${pkg_cache}/$1" 2>/dev/null || true
++    }
++
      # Download luci-app-amlogic
 +    # 通道策略：
 +    #   1) 环境里存在 http(s)_proxy 时只直连 GitHub（代理已解决可达性，加速镜像反而绕远）；
@@ -149,12 +215,12 @@ index ecec54d..a322f5d 100755
 +        done
 +        return 1
 +    }
-+    gh_download() { # $1=url $2=输出文件名；用 Content-Length 校验完整性
-+        local url="$1" out="$2" prefix attempt rc hdr got len
++    gh_download() { # $1=url $2=输出文件名 [$3=单次超时秒数]；用 Content-Length 校验完整性
++        local url="$1" out="$2" max_time="${3:-300}" prefix attempt rc hdr got len
 +        for prefix in "${gh_prefixes[@]}"; do
 +            for attempt in 1 2; do
 +                hdr="$(mktemp)"
-+                got=$(curl -fsSL --connect-timeout 8 --max-time 300 -D "${hdr}" -o "${out}" \
++                got=$(curl -fsSL --connect-timeout 8 --max-time "${max_time}" -D "${hdr}" -o "${out}" \
 +                      -w '%{size_download}' "${prefix}${url}") && rc=0 || rc=1
 +                len=$(sed -n 's/^[Cc]ontent-[Ll]ength: *\([0-9]*\).*/\1/p' "${hdr}" | tail -1)
 +                rm -f "${hdr}"
@@ -208,7 +274,10 @@ index ecec54d..a322f5d 100755
 -        curl -fsSOJL "${plugin_url}"
 -        [[ "${?}" -eq "0" ]] && echo -e "${INFO} The [ ${plugin_url} ] is downloaded successfully."
 +        plugin_file="${plugin_url##*/}"
-+        if gh_download "${plugin_url}" "${plugin_file}"; then
++        if cached_pkg_get "${plugin_file}"; then
++            echo -e "${INFO} The [ ${plugin_file} ] is reused from cache."
++        elif gh_download "${plugin_url}" "${plugin_file}"; then
++            cached_pkg_save "${plugin_file}"
 +            echo -e "${INFO} The [ ${plugin_url} ] is downloaded successfully."
 +        else
 +            rm -f "${plugin_file}"
@@ -228,21 +297,100 @@ index ecec54d..a322f5d 100755
 +        argon_file="${argon_entry%%|*}"
 +        argon_sha="${argon_entry##*|}"
 +        argon_url="https://github.com/jerrykuku/luci-theme-argon/releases/download/${argon_tag}/${argon_file}"
-+        if gh_download "${argon_url}" "${argon_file}"; then
++        if cached_pkg_get "${argon_file}" "${argon_sha}"; then
++            echo -e "${INFO} The [ ${argon_file} ] is reused from cache and sha256 verified."
++        elif gh_download "${argon_url}" "${argon_file}"; then
 +            argon_sha_got="$(sha256sum "${argon_file}" | awk '{print $1}')"
 +            if [[ "${argon_sha_got}" != "${argon_sha}" ]]; then
-+                rm -f "${argon_file}"
++                rm -f "${argon_file}" "${pkg_cache}/${argon_file}"
 +                error_msg "Checksum mismatch for [ ${argon_file} ]: got ${argon_sha_got}, expected ${argon_sha}."
 +            fi
++            cached_pkg_save "${argon_file}"
 +            echo -e "${INFO} The [ ${argon_file} ] is downloaded and sha256 verified."
 +        else
 +            rm -f "${argon_file}"
 +            error_msg "Failed to download [ ${argon_url} ] (all channels failed or size mismatch)."
 +        fi
++    done
++
++    # Download honk + doona LuCI from the daeuniverse package feed (only honk, never dae).
++    # The kernel ships native BTF (/sys/kernel/btf/vmlinux), so satisfy the virtual
++    # vmlinux-btf dependency with the empty vmlinux-btf-builtin package and omit the
++    # daeuniverse kmods feed line.
++    local dae_base="https://openwrt.daeuniverse.org/25.12/packages/aarch64_generic"
++    local -a dae_assets=(
++        "honk-0.1.0_beta7-r1.apk|68d3d882f796fb70b19437c0d2e6fc684bff85711a26149d06a05ba966f0e7a9"
++        "luci-app-honk-26.321.09425~739e580.apk|aa254c8eb4d7da4d071ea41c17c3fa2ccb6f3462677ba15fddeb28f387e4f2a3"
++        "luci-i18n-daeuniverse-zh-cn-26.321.09425~739e580.apk|42ed9f23d225b09d07328245fb3d575cf6925b7a652b62cc5fc0e20d2ec12ef9"
++        "luci-lib-daeuniverse-26.321.09425~739e580.apk|a71415e4c9cf4ea57f57e7aa15c08ae082aed6ce06c23037ca442847208cf93b"
++        "vmlinux-btf-builtin-1-r1.apk|caa441799062873b4eab79cb3e038fdecf7cc2867d694904d36b20047005c293"
++    )
++    local dae_entry dae_file dae_sha dae_sha_got
++    for dae_entry in "${dae_assets[@]}"; do
++        dae_file="${dae_entry%%|*}"
++        dae_sha="${dae_entry##*|}"
++        if cached_pkg_get "${dae_file}" "${dae_sha}"; then
++            echo -e "${INFO} The [ ${dae_file} ] is reused from cache and sha256 verified."
++        elif curl -fsSL --connect-timeout 8 --max-time 180 --retry 2 -o "${dae_file}" "${dae_base}/${dae_file}"; then
++            dae_sha_got="$(sha256sum "${dae_file}" | awk '{print $1}')"
++            if [[ "${dae_sha_got}" != "${dae_sha}" ]]; then
++                rm -f "${dae_file}" "${pkg_cache}/${dae_file}"
++                error_msg "Checksum mismatch for [ ${dae_file} ]: got ${dae_sha_got}, expected ${dae_sha}."
++            fi
++            cached_pkg_save "${dae_file}"
++            echo -e "${INFO} The [ ${dae_file} ] is downloaded and sha256 verified."
++        else
++            rm -f "${dae_file}"
++            error_msg "Failed to download [ ${dae_base}/${dae_file} ]."
++        fi
++    done
++
++    # Download EasyTier core + LuCI app + zh-CN translation from a pinned release.
++    # The archive is the OpenWrt SNAPSHOT/APK build for aarch64_generic.
++    local et_ver="v2.6.4"
++    local et_asset="EasyTier-${et_ver}-aarch64_generic-SNAPSHOT.zip"
++    local et_url="https://github.com/EasyTier/luci-app-easytier/releases/download/${et_ver}/${et_asset}"
++    local et_sha="8d9c037a515946f03e50a4ab8649613285f413200c15820fe00907aeaf882152"
++    local et_zip="EasyTier-${et_ver}.zip"
++    local -a et_apks=(
++        "easytier-2.6.4.apk"
++        "luci-app-easytier-2.6.4-r1.apk"
++        "luci-i18n-easytier-zh-cn-26.136.03667~39d7eda.apk"
++    )
++    local et_apk et_sha_got
++    local -a et_saved_prefixes=("${gh_prefixes[@]}")
++    local et_cache_file="${asset_cache}/${et_asset}"
++    if [[ -s "${et_cache_file}" ]] && \
++       [[ "$(sha256sum "${et_cache_file}" | awk '{print $1}')" == "${et_sha}" ]]; then
++        cp -f "${et_cache_file}" "${et_zip}"
++        echo -e "${INFO} Reused cached archive [ ${et_asset} ] (sha256 verified)."
++    else
++        if [[ "${gh_direct_only}" -eq "0" ]]; then
++            # The release archive is ~23 MB; try GitHub acceleration mirrors first.
++            gh_prefixes=("https://gh-proxy.com/" "https://ghfast.top/" "https://ghproxy.net/" "")
++        fi
++        if ! gh_download "${et_url}" "${et_zip}" 600; then
++            gh_prefixes=("${et_saved_prefixes[@]}")
++            error_msg "Failed to download [ ${et_url} ]."
++        fi
++        gh_prefixes=("${et_saved_prefixes[@]}")
++        et_sha_got="$(sha256sum "${et_zip}" | awk '{print $1}')"
++        if [[ "${et_sha_got}" != "${et_sha}" ]]; then
++            rm -f "${et_zip}"
++            error_msg "Checksum mismatch for [ ${et_asset} ]: got ${et_sha_got}, expected ${et_sha}."
++        fi
++        cp -f "${et_zip}" "${et_cache_file}" 2>/dev/null || true
++    fi
++    unzip -o -j "${et_zip}" "${et_apks[@]}" >/dev/null 2>&1 \
++        || { rm -f "${et_zip}"; error_msg "Failed to extract EasyTier packages from [ ${et_asset} ]."; }
++    rm -f "${et_zip}"
++    for et_apk in "${et_apks[@]}"; do
++        [[ -s "${et_apk}" ]] || error_msg "Missing extracted EasyTier package [ ${et_apk} ]."
++        echo -e "${INFO} The [ ${et_apk} ] is extracted (zip sha256 verified)."
      done
  
      # Download other luci-app-xxx
-@@ -202,13 +334,13 @@ rebuild_firmware() {
+@@ -202,13 +451,13 @@ rebuild_firmware() {
      # Selecting default packages, lib, theme, app and i18n, etc.
      my_packages="\
          acpid attr base-files bash bc blkid block-mount blockd bsdtar btrfs-progs busybox bzip2 \
@@ -295,7 +443,7 @@ index 815b0dc..f121730 100755
      for (my $i=0; $i < $#fnames + 1; $i++) {
          my $fname = $fnames[$i];
 diff --git a/remake b/remake
-index 37b10ea..091c6d0 100755
+index 37b10ea..44334b8 100755
 --- a/remake
 +++ b/remake
 @@ -110,6 +110,8 @@ uboot_meson_g12a=("x96max.bin" "e900v22c.bin" "w103d.bin" "sei510.bin" "u200.bin
@@ -444,3 +592,12 @@ index 37b10ea..091c6d0 100755
      }
  
      # Automatic expansion of the third and fourth partitions on first boot
+@@ -1224,6 +1242,8 @@ EOF
+         sed -e "s/macaddr=.*/macaddr=${random_macaddr}:02/" "brcmfmac4330-sdio.txt" >"brcmfmac4330-sdio.crocon,mxq-pro-plus.txt"
+         # HK1 Box & H96 Max X3 is bcm54339 wifi/bluetooth
+         sed -e "s/macaddr=.*/macaddr=${random_macaddr}:03/" "brcmfmac4339-sdio.ZP.txt" >"brcmfmac4339-sdio.amlogic,sm1.txt"
++        # Vontar X4 / S905X4 (amlogic,sc2) is bcm4339 wifi/bluetooth
++        sed -e "s/macaddr=.*/macaddr=${random_macaddr}:0a/" "brcmfmac4339-sdio.ZP.txt" >"brcmfmac4339-sdio.amlogic,sc2.txt"
+         # new ugoos x3 is brm43456
+         sed -e "s/macaddr=.*/macaddr=${random_macaddr}:04/" "brcmfmac43456-sdio.txt" >"brcmfmac43456-sdio.amlogic,sm1.txt"
+         # x96max plus v5.1 (ip1001m phy) adopts am7256 (brcm4354)

@@ -1,0 +1,11 @@
+#!/bin/sh
+# 首次启动生成默认无线配置（默认禁用无线接口，由 LuCI 配置 SSID/密码）。
+[ -s /etc/config/wireless ] && exit 0
+command -v wifi >/dev/null 2>&1 || exit 0
+i=0
+while [ "$i" -lt 15 ] && ! ls /sys/class/ieee80211/phy* >/dev/null 2>&1; do
+    sleep 1
+    i=$((i + 1))
+done
+ls /sys/class/ieee80211/phy* >/dev/null 2>&1 && wifi config
+exit 0

@@ -27,6 +27,31 @@ error_msg() {
     exit 1
 }
 
+# Normalize MBR PARTUUID to Linux's "%08x-%02x" form (left-pad the disk
+# signature to 8 hex digits and lowercase it). Must not rely on `tr -d
+# '[:space:]'`: OpenWrt BusyBox tr has no POSIX character classes and treats
+# "[:space:]" as literal chars, deleting a/c/e/p/s from UUIDs.
+normalize_partuuid() {
+    local u="${1}" sig num
+    case "${u}" in
+        *-*)
+            sig="${u%%-*}"
+            num="${u#*-}"
+            if [ "${#sig}" -ge 1 ] && [ "${#sig}" -le 8 ] && [ "${#num}" -eq 2 ]; then
+                case "${sig}${num}" in
+                    *[!0-9a-fA-F]*) ;;
+                    *)
+                        while [ "${#sig}" -lt 8 ]; do sig="0${sig}"; done
+                        printf '%s-%s\n' "${sig}" "${num}" | tr 'A-F' 'a-f'
+                        return 0
+                        ;;
+                esac
+            fi
+            ;;
+    esac
+    printf '%s\n' "${u}"
+}
+
 # Pin boot root in eMMC p1 box-config: bootscript resolves root PARTUUID from
 # root_part (2 or 3); fallback_root is only used if U-Boot part uuid is unavailable.
 pin_emmc_root() {
@@ -35,11 +60,12 @@ pin_emmc_root() {
     cfg="${base_dir}/box-config/box-vontarx4_gigabit.config"
     [ -f "${cfg}" ] || error_msg "Missing ${cfg} after boot partition update!"
     if command -v lsblk >/dev/null 2>&1; then
-        part_uuid="$(lsblk -no PARTUUID "/dev/${fallback_dev}" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+        part_uuid="$(lsblk -no PARTUUID "/dev/${fallback_dev}" 2>/dev/null | head -n 1 | tr -d ' \t\r\n')"
     fi
     if [ -z "${part_uuid}" ] && command -v blkid >/dev/null 2>&1; then
-        part_uuid="$(blkid -s PARTUUID -o value "/dev/${fallback_dev}" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+        part_uuid="$(blkid -s PARTUUID -o value "/dev/${fallback_dev}" 2>/dev/null | head -n 1 | tr -d ' \t\r\n')"
     fi
+    [ -n "${part_uuid}" ] && part_uuid="$(normalize_partuuid "${part_uuid}")"
     sed -i -E '/^cmd_pre_boot[0-9]+=/d; /^root_part=/d; /^root_partuuid=/d; /^fallback_root=/d' "${cfg}"
     [ -z "$(tail -c 1 "${cfg}" 2>/dev/null)" ] || printf '\n' >>"${cfg}"
     printf 'root_part=%s\n' "${part_num}" >>"${cfg}"

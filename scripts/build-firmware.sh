@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 一键构建 S905X4 OpenWrt 固件（同源 6.12.112 内核 + ophub 打包）。
-# 控制台只显示阶段与进度；完整输出写入日志（每次运行覆盖）。
+# 控制台只显示阶段与进度；完整输出写入日志（每次运行覆盖）；
+# 阶段耗时汇总写入 build-firmware-summary.txt，失败时生成精简 build-firmware-error.txt。
 # 用法：普通用户运行 ./scripts/build-firmware.sh   （内核编译禁止 root；
 #       imagebuilder/remake 内部用免密 sudo）。日志默认 <仓库>/build-firmware.log。
 # 流程：机器环境校验/补装 -> 仓库依赖校验/下载 -> 应用脚本补丁 -> 编译/校验/输出。
@@ -23,8 +24,15 @@ KS="$A/make-openwrt/kernel/stable/6.12.112"
 DF="$A/make-openwrt/openwrt-files/different-files/s905x4/rootfs"
 LOG="${BUILD_LOG:-$R/build-firmware.log}"
 STATE="${LOG}.deliver"   # deliver 在子 shell 跑，LOCAL/DEST/MD5 经此文件回传父 shell
+SUMMARY="${BUILD_SUMMARY:-$R/build-firmware-summary.txt}"
+ERROR_SUMMARY="${BUILD_ERROR_SUMMARY:-$R/build-firmware-error.txt}"
+TIMING_HISTORY="${BUILD_TIMING_HISTORY:-$R/build-firmware-timing.tsv}"
+# 持久化 ImageBuilder 下载/外部包缓存（位于仓库 .cache/，跨构建复用；可用环境变量覆盖）。
+export IB_DL_CACHE="${IB_DL_CACHE:-$R/.cache/imagebuilder-dl}"
+export IB_PKG_CACHE="${IB_PKG_CACHE:-$R/.cache/imagebuilder-packages}"
+export IB_ASSET_CACHE="${IB_ASSET_CACHE:-$R/.cache/imagebuilder-assets}"
 # 不写死代理：透传调用者 shell 里已有的代理与 IB_MIRROR（sudo 默认会清空环境）。
-SUDO_ENV=(--preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,IB_MIRROR)
+SUDO_ENV=(--preserve-env=http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,IB_MIRROR,IB_DL_CACHE,IB_PKG_CACHE,IB_ASSET_CACHE)
 KVER=6.12.112
 OPENWRT_REPO="${OPENWRT_SRC_REPO:-https://github.com/openwrt/openwrt.git}"
 OPHUB_REPO="${OPHUB_REPO:-https://github.com/ophub/amlogic-s9xxx-openwrt.git}"
@@ -34,7 +42,8 @@ HOST_TOOLS=(bash git curl wget tar gzip md5sum sha256sum make gcc g++ ld flex bi
 HOST_PKGS=(build-essential git curl wget tar gzip unzip patch rsync file bc cpio python3 perl flex bison zstd util-linux libncurses-dev zlib1g-dev libssl-dev libelf-dev)
 MIN_FREE_GB="${MIN_FREE_GB:-15}"
 DELIVER_HOST=0
-die() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
+FAILED_MESSAGE=""
+die() { FAILED_MESSAGE="$*"; printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 
 # ImageBuilder 源：默认自动探测（速度优先）。可用 IB_MIRROR=... 显式指定跳过。
 IB_VER=25.12.6
@@ -98,6 +107,20 @@ KEEP_IMAGES=5
 OUT_DIR="$A/openwrt/out"
 HOST_DOWNLOAD_DIR="${HOST_DOWNLOAD_DIR:-/mnt/c/Users/Administrator/Downloads}"
 LOCAL_DOWNLOAD_DIR="${LOCAL_DOWNLOAD_DIR:-${HOME:-$R}/Downloads}"
+BUILD_START_TS="$(date '+%F %T')"
+BUILD_START_EPOCH=$(date +%s)
+BUILD_TOTAL_SECONDS=0
+TIMING_ROWS=()
+ACTIVE_PHASE=""
+ACTIVE_START_TS=""
+ACTIVE_START_EPOCH=0
+FAILED_PHASE=""
+FAILED_RC=0
+FAILED_TS=""
+FAILED_DURATION=0
+FAILED_LOG_START=0
+FAILED_LOG_END=0
+SUMMARY_FINALIZED=0
 
 # ---- 增量开关：--from N 续跑 / --skip "a b c" 跳过（亦支持同名环境变量）----
 FROM_STAGE="${FROM_STAGE:-1}"
@@ -200,7 +223,7 @@ owrt_src_ok() {
     && grep -qE '^VERSION_NUMBER:=.*25\.12\.6' "$SRC/include/version.mk"
 }
 kernel_tree_ok() {
-  [ -f "$K/Makefile" ] && [ -f "$K/include/config/auto.conf" ] \
+  [ -f "$K/Makefile" ] && ls "$K"/.prepared_* >/dev/null 2>&1 \
     && grep -q '^VERSION = 6$' "$K/Makefile" \
     && grep -q '^PATCHLEVEL = 12$' "$K/Makefile" \
     && grep -q '^SUBLEVEL = 112$' "$K/Makefile"
@@ -267,9 +290,7 @@ stage_patches() {
     cmp -s "$f" "$t" && continue
     cp -f "$f" "$t"; changed=1; echo "  [patch] 更新 $(basename "$t")"
   done
-  if [ "$changed" -eq 1 ] && [ -d "$K" ]; then
-    echo "  ⚠ 内核补丁已更新但内核树已 prepare；需按 AGENTS 规则重建内核树后才生效"
-  fi
+  KERNEL_PATCHES_CHANGED="$changed"
   [ "$changed" -eq 0 ] && echo "  [patch] 内核补丁已是最新"
 }
 
@@ -297,41 +318,210 @@ prepare_openwrt_tree() {
   echo "  [deps] 内核树就绪：$K"
 }
 
+prepare_kernel_tree_only() {
+  echo "  [deps] 重新准备内核树（复用现有 OpenWrt 配置与主机工具，仅 target/linux/prepare）"
+  ( cd "$SRC" && env TOPDIR="$SRC" OPENWRT_BUILD=1 LC_ALL=C LANG=C TZ=UTC \
+      make -C target/linux -r -j"$(nproc)" prepare ) || die "target/linux/prepare 失败"
+  kernel_tree_ok || die "内核树校验失败：$K"
+  echo "  [deps] 内核树就绪：$K"
+}
+
 apply_patches() {
   apply_ophub_patch
   stage_patches
+  if [ "${KERNEL_PATCHES_CHANGED:-0}" -eq 1 ] && [ -d "$K" ]; then
+    echo "  [patch] 内核补丁有更新，重新 prepare 内核树以应用补丁"
+    cleanup_path "$K" "kernel-patch-update"
+  fi
   if kernel_tree_ok; then
     echo "  [deps] 内核树校验 OK（补丁已生效于已准备的树）"
+  elif [ -f "$SRC/.config" ] && [ -x "$SRC/staging_dir/host/bin/tar" ]; then
+    prepare_kernel_tree_only
   else
     [ -e "$K" ] && cleanup_path "$K" "kernel-partial"
     prepare_openwrt_tree
   fi
 }
 
+# ---- 计时与摘要工具 ----
+now_ts() { date '+%F %T'; }
+timing_record() {
+  # $1=阶段 $2=状态(OK/SKIP/FAIL) $3=开始时间 $4=结束时间 $5=耗时秒数
+  TIMING_ROWS+=("${1}"$'\t'"${2}"$'\t'"${3}"$'\t'"${4}"$'\t'"${5}")
+}
+clear_active_phase() {
+  ACTIVE_PHASE=""; ACTIVE_START_TS=""; ACTIVE_START_EPOCH=0
+}
+phase_begin() {
+  ACTIVE_PHASE="$1"
+  ACTIVE_START_TS="$(now_ts)"
+  ACTIVE_START_EPOCH=$(date +%s)
+}
+phase_end() {
+  local status="${1:-OK}" end_ts dur
+  [ -n "${ACTIVE_PHASE:-}" ] || return 0
+  end_ts="$(now_ts)"
+  dur=$(( $(date +%s) - ACTIVE_START_EPOCH ))
+  timing_record "$ACTIVE_PHASE" "$status" "$ACTIVE_START_TS" "$end_ts" "$dur"
+  clear_active_phase
+}
+
+write_error_summary() {
+  local phase="${FAILED_PHASE:-准备阶段/未分类}" rc="${FAILED_RC:-1}" dur="${FAILED_DURATION:-0}"
+  local start="${FAILED_LOG_START:-1}" end="${FAILED_LOG_END:-0}" raw clean key
+  raw=$(mktemp 2>/dev/null || echo "/tmp/s905x4-error-raw.$$")
+  clean=$(mktemp 2>/dev/null || echo "/tmp/s905x4-error-clean.$$")
+  : > "$raw"
+  if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
+    if [ "$end" -gt 0 ] && [ "$end" -ge "$start" ]; then
+      sed -n "${start},${end}p" "$LOG" > "$raw" 2>/dev/null || true
+    else
+      tail -n 120 "$LOG" > "$raw" 2>/dev/null || true
+    fi
+  fi
+  tr '\r' '\n' < "$raw" | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' \
+    | grep -avE '^[[:space:]]*\[[|/\\-]\] ' > "$clean" 2>/dev/null || true
+  {
+    echo "构建错误摘要"
+    echo "生成时间: $(now_ts)"
+    echo "构建开始: ${BUILD_START_TS:-未知}"
+    echo "失败阶段: ${phase}"
+    echo "退出码: ${rc}"
+    echo "阶段耗时(s): ${dur}"
+    echo "失败时间: ${FAILED_TS:-$(now_ts)}"
+    [ -n "${FAILED_MESSAGE:-}" ] && echo "错误信息: ${FAILED_MESSAGE}"
+    echo "日志范围: ${start}-${end} 行（完整日志: ${LOG:-无}）"
+    echo
+    echo "## 错误关键字命中（最多 30 行）"
+    key=$(grep -aiE 'error|fail|✗|失败|错误|unexpected end|No such file|cannot|unable|undefined reference|not found|conflict|fatal|panic|abort|denied|timeout|校验失败|异常' \
+      "$clean" 2>/dev/null | tail -n 30 | awk '{print substr($0,1,400)}' || true)
+    if [ -n "$key" ]; then printf '%s\n' "$key"; else echo "（无关键字命中）"; fi
+    echo
+    echo "## 失败阶段末尾有效输出（最多 20 行）"
+    tail -n 20 "$clean" 2>/dev/null | awk '{print substr($0,1,400)}' || true
+  } > "$ERROR_SUMMARY"
+  rm -f -- "$raw" "$clean" 2>/dev/null || true
+}
+
+write_build_summary() {
+  local status="$1" end_ts row phase st s e d need_header exit_code
+  end_ts="$(now_ts)"
+  BUILD_TOTAL_SECONDS=$(( $(date +%s) - BUILD_START_EPOCH ))
+  [ "$BUILD_TOTAL_SECONDS" -ge 0 ] || BUILD_TOTAL_SECONDS=0
+  exit_code=0
+  [ "$status" = "SUCCESS" ] || exit_code="${FAILED_RC:-1}"
+  {
+    echo "S905X4 固件构建摘要"
+    echo "结果: $status"
+    echo "开始: ${BUILD_START_TS:-未知}"
+    echo "结束: $end_ts"
+    echo "总耗时(s): ${BUILD_TOTAL_SECONDS}"
+    echo "完整日志: ${LOG:-无}"
+    if [ "$status" != "SUCCESS" ]; then
+      echo "错误摘要: ${ERROR_SUMMARY:-无}"
+      echo "失败阶段: ${FAILED_PHASE:-准备阶段/未分类}"
+      echo "退出码: ${FAILED_RC:-1}"
+      [ -n "${FAILED_MESSAGE:-}" ] && echo "错误信息: ${FAILED_MESSAGE}"
+    elif [ -n "${STATE:-}" ] && [ -s "$STATE" ]; then
+      . "$STATE" 2>/dev/null || true
+      echo "固件: ${DEST:-${LOCAL:-未知}}"
+      echo "MD5: ${MD5:-未知}"
+    fi
+    echo
+    echo "阶段耗时:"
+    printf '阶段\t状态\t开始时间\t结束时间\t耗时(s)\n'
+    if [ "${#TIMING_ROWS[@]}" -gt 0 ]; then
+      for row in "${TIMING_ROWS[@]}"; do
+        IFS=$'\t' read -r phase st s e d <<< "$row"
+        printf '%s\t%s\t%s\t%s\t%s\n' "$phase" "$st" "$s" "$e" "$d"
+      done
+    else
+      echo "（无阶段记录）"
+    fi
+  } > "$SUMMARY"
+  [ -s "$TIMING_HISTORY" ] && need_header=0 || need_header=1
+  {
+    [ "$need_header" -eq 1 ] && printf 'build_started_at\tbuild_duration_s\tphase\tstatus\tphase_started_at\tphase_ended_at\tphase_duration_s\texit_code\n'
+    if [ "${#TIMING_ROWS[@]}" -gt 0 ]; then
+      for row in "${TIMING_ROWS[@]}"; do
+        IFS=$'\t' read -r phase st s e d <<< "$row"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+          "${BUILD_START_TS:-unknown}" "$BUILD_TOTAL_SECONDS" "$phase" "$st" "$s" "$e" "$d" "$exit_code"
+      done
+    else
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "${BUILD_START_TS:-unknown}" "$BUILD_TOTAL_SECONDS" "-" "$status" "$end_ts" "$end_ts" 0 "$exit_code"
+    fi
+  } >> "$TIMING_HISTORY"
+}
+
+finalize_build() {
+  local rc="${1:-0}" status="SUCCESS" end_ts dur
+  [ "${SUMMARY_FINALIZED:-0}" -eq 1 ] && return 0
+  SUMMARY_FINALIZED=1
+  if [ "$rc" -ne 0 ]; then
+    status="FAILED"
+    if [ -n "${ACTIVE_PHASE:-}" ]; then
+      end_ts="$(now_ts)"
+      dur=$(( $(date +%s) - ${ACTIVE_START_EPOCH:-$(date +%s)} ))
+      timing_record "$ACTIVE_PHASE" "FAIL" "$ACTIVE_START_TS" "$end_ts" "$dur"
+      [ -n "${FAILED_PHASE:-}" ] || FAILED_PHASE="$ACTIVE_PHASE"
+      [ "${FAILED_RC:-0}" -ne 0 ] || FAILED_RC="$rc"
+      [ -n "${FAILED_TS:-}" ] || FAILED_TS="$end_ts"
+      [ "${FAILED_DURATION:-0}" -ne 0 ] || FAILED_DURATION="$dur"
+      clear_active_phase
+    fi
+    [ -n "${FAILED_PHASE:-}" ] || FAILED_PHASE="准备阶段/未分类"
+    [ "${FAILED_RC:-0}" -ne 0 ] || FAILED_RC="$rc"
+    [ -n "${FAILED_TS:-}" ] || FAILED_TS="$(now_ts)"
+    if [ "${FAILED_LOG_START:-0}" -eq 0 ]; then
+      FAILED_LOG_START=1
+      FAILED_LOG_END=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+    fi
+    write_error_summary
+  fi
+  write_build_summary "$status"
+  if [ "$status" != "SUCCESS" ]; then
+    printf '\n错误摘要: %s\n构建摘要: %s\n完整日志: %s\n' "$ERROR_SUMMARY" "$SUMMARY" "$LOG" >&2
+  fi
+}
+on_exit() {
+  local rc=$?
+  finalize_build "$rc"
+}
+
 # ---- 主流程：环境校验 -> 依赖校验/下载 -> 应用补丁 -> 编译/输出 ----
 : > "$LOG"
 : > "$STATE"
+rm -f -- "$ERROR_SUMMARY" 2>/dev/null || true
 {
   echo "==== build-firmware $(date '+%F %T') ===="
   echo "R=$R" echo "D=$D" echo "K=$K" echo "LOG=$LOG"
 } >> "$LOG"
+trap 'on_exit' EXIT
 printf '\033[1mS905X4 固件一键构建\033[0m  内核 %s（含 thermal）+ ip-full\n' "$KVER"
-printf '完整日志: %s\n' "$LOG"
+printf '完整日志: %s\n摘要: %s\n' "$LOG" "$SUMMARY"
 
 echo '==== 阶段 1/4：机器工作环境校验 ===='
+phase_begin "准备: 机器工作环境校验"
 check_host_env
+phase_end OK
 
 LOCK_FILE="${TMPDIR:-/tmp}/s905x4-build-firmware.lock"
 exec 9>"$LOCK_FILE"
 flock -n 9 || die "已有 build-firmware.sh 在运行（锁：$LOCK_FILE），请等待其完成。"
 
 echo '==== 阶段 2/4：仓库工作依赖校验与下载 ===='
+phase_begin "准备: 仓库依赖校验与下载"
 select_mirror
 STAGE_DEPS_START=$SECONDS
 ensure_deps
+phase_end OK
 
 echo '==== 阶段 3/4：应用脚本补丁 ===='
+phase_begin "准备: 应用脚本补丁"
 apply_patches
+phase_end OK
 [ $((SECONDS - STAGE_DEPS_START)) -ge 3 ] && printf '依赖/补丁准备完成（%ds）\n' $((SECONDS - STAGE_DEPS_START))
 
 [ -x "$TC/bin/aarch64-openwrt-linux-musl-gcc" ] || die "toolchain 不存在：$TC"
@@ -344,13 +534,18 @@ echo '==== 阶段 4/4：编译并输出结果 ===='
 
 # ---- 阶段执行器：后台跑函数，输出进日志，控制台单行进度 ----
 run_step() {
-  local name="$1" fn="$2" kind="${3:-}" t0=$SECONDS rc
+  local name="$1" fn="$2" kind="${3:-}" t0=$SECONDS rc ts_now log_start end_ts dur label
   STAGE=$((STAGE+1))
+  label="[$STAGE/$TOTAL] $name"
   if [ "$STAGE" -lt "$FROM_STAGE" ] || printf ' %s ' "$SKIP_STAGES" | grep -q " $STAGE "; then
+    ts_now="$(now_ts)"
     printf '\n\033[1;33m[%d/%d] %s — ⊘ 跳过\033[0m\n' "$STAGE" "$TOTAL" "$name" | tee -a "$LOG"
+    timing_record "$label" "SKIP" "$ts_now" "$ts_now" 0
     return 0
   fi
   printf '\n\033[1;36m[%d/%d] %s\033[0m\n' "$STAGE" "$TOTAL" "$name" | tee -a "$LOG"
+  log_start=$(( $(wc -l < "$LOG" 2>/dev/null || echo 0) + 1 ))
+  phase_begin "$label"
   ( set -e; "$fn" ) >> "$LOG" 2>&1 &
   local pid=$! fr='|/-\' i=0 idx n extra
   while kill -0 "$pid" 2>/dev/null; do
@@ -368,13 +563,24 @@ run_step() {
   done
   wait "$pid"; rc=$?
   printf '\r\033[K'
+  end_ts="$(now_ts)"
+  dur=$(( $(date +%s) - ACTIVE_START_EPOCH ))
   if [ "$rc" -ne 0 ]; then
-    printf '  \033[1;31m✗ 失败\033[0m (rc=%s, %ds) — 日志末尾 25 行:\n' "$rc" "$((SECONDS-t0))" | tee -a "$LOG"
-    tail -n 25 "$LOG"
-    printf '\n完整日志: %s\n' "$LOG"
+    timing_record "$label" "FAIL" "$ACTIVE_START_TS" "$end_ts" "$dur"
+    FAILED_PHASE="$label"
+    FAILED_RC="$rc"
+    FAILED_TS="$end_ts"
+    FAILED_DURATION="$dur"
+    FAILED_LOG_START="$log_start"
+    FAILED_LOG_END=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+    clear_active_phase
+    printf '  \033[1;31m✗ 失败\033[0m (rc=%s, %ds) — 错误摘要: %s\n' "$rc" "$dur" "$ERROR_SUMMARY" | tee -a "$LOG"
+    finalize_build "$rc"
     exit "$rc"
   fi
-  printf '  \033[1;32m✓ 完成\033[0m (%ds)\n' "$((SECONDS-t0))" | tee -a "$LOG"
+  timing_record "$label" "OK" "$ACTIVE_START_TS" "$end_ts" "$dur"
+  clear_active_phase
+  printf '  \033[1;32m✓ 完成\033[0m (%ds)\n' "$dur" | tee -a "$LOG"
 }
 
 # ---- 各阶段 ----
@@ -383,9 +589,29 @@ run_step() {
 build_kernel() {
   cp "$R/config/kernel-openwrt-$KVER.config" "$K/.config"
   cd "$K"
-  env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" STAGING_DIR="$TC" \
-    make ARCH=arm64 CROSS_COMPILE=aarch64-openwrt-linux-musl- LOCALVERSION= \
-    -j"$(nproc)" Image dtbs modules
+  local -a cc_arg=()
+  if command -v ccache >/dev/null 2>&1; then
+    local ccache_dir="${CCACHE_DIR:-${XDG_CACHE_HOME:-${HOME:-$R}/.cache}/s905x4-ccache}"
+    mkdir -p "$ccache_dir" || die "无法创建 ccache 目录：$ccache_dir"
+    export CCACHE_DIR="$ccache_dir"
+    # 避免 /run/user/... tmpfs（常见仅数百 MB）被并发临时文件占满导致 ccache 回退为不可缓存。
+    # 注意：ccache 的环境变量名是 CCACHE_TEMPDIR（不是 CCACHE_TEMPORARY_DIR）。
+    export CCACHE_TEMPDIR="${CCACHE_TEMPDIR:-$ccache_dir/tmp}"
+    mkdir -p "$CCACHE_TEMPDIR" || die "无法创建 ccache 临时目录：$CCACHE_TEMPDIR"
+    cc_arg=(CC="ccache aarch64-openwrt-linux-musl-gcc")
+    echo "ccache 已启用：$CCACHE_DIR（临时目录：$CCACHE_TEMPDIR）"
+  else
+    echo "未找到 ccache，使用直接编译（建议安装 ccache 以加速后续内核重建）"
+  fi
+  if [ "${#cc_arg[@]}" -gt 0 ]; then
+    env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" STAGING_DIR="$TC" \
+      make ARCH=arm64 CROSS_COMPILE=aarch64-openwrt-linux-musl- LOCALVERSION= \
+      "${cc_arg[@]}" -j"$(nproc)" Image dtbs modules
+  else
+    env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" STAGING_DIR="$TC" \
+      make ARCH=arm64 CROSS_COMPILE=aarch64-openwrt-linux-musl- LOCALVERSION= \
+      -j"$(nproc)" Image dtbs modules
+  fi
 }
 
 abi_check() {
@@ -548,7 +774,13 @@ verify() {
     [ -f "$BOOT/dtb/amlogic/$dtb" ] || { echo "校验失败：bootfs 缺 dtb $dtb"; return 1; }
     [ "$(md5sum "$BOOT/dtb/amlogic/$dtb" | cut -d' ' -f1)" = "$(md5sum "$K/arch/arm64/boot/dts/amlogic/$dtb" | cut -d' ' -f1)" ] \
       || { echo "校验失败：dtb $dtb 与编译产物 md5 不一致"; return 1; }
+    grep -aq 'arm,mali-bifrost' "$BOOT/dtb/amlogic/$dtb" \
+      || { echo "校验失败：dtb $dtb 缺 arm,mali-bifrost 兼容字符串"; return 1; }
   done
+  grep -q '^CONFIG_DRM_PANFROST=y$' "$K/.config" \
+    || { echo "校验失败：内核配置未启用 CONFIG_DRM_PANFROST"; return 1; }
+  grep -q '^# CONFIG_DEVFREQ_THERMAL is not set$' "$K/.config" \
+    || { echo "校验失败：内核配置未关闭 CONFIG_DEVFREQ_THERMAL"; return 1; }
 
   # rootfs：flake release / modules / ABI / luci-app-amlogic / 板级覆盖文件 / inittab / 源
   local rel="$ROOTFS/etc/flippy-openwrt-release"
@@ -560,17 +792,71 @@ verify() {
   grep -q "^PLATFORM='amlogic'$" "$rel" || { echo "校验失败：rootfs PLATFORM 不是 amlogic"; return 1; }
   [ -s "$ROOTFS/lib/modules/${KVER}/modules.dep" ] \
     || { echo "校验失败：rootfs 缺 /lib/modules/${KVER}/modules.dep"; return 1; }
-  local ko="$ROOTFS/lib/modules/${KVER}/kernel/drivers/auxdisplay/openvfd/openvfd.ko"
-  [ -f "$ko" ] || { echo "校验失败：rootfs 缺 openvfd.ko"; return 1; }
-  local sz vm
-  sz=$(env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" \
-       aarch64-openwrt-linux-musl-objdump -h "$ko" | awk '/this_module/{print $3}')
-  [ "$sz" = "000004c0" ] || { echo "校验失败：openvfd.ko this_module=$sz != 000004c0"; return 1; }
-  vm=$(strings "$ko" | sed -n 's/^vermagic=//p' | head -1)
-  [ "$vm" = "$KVER SMP mod_unload aarch64" ] \
-    || { echo "校验失败：openvfd.ko vermagic=[$vm] 不符"; return 1; }
+  local ko sz vm m
+  for m in openvfd tun veth nf_conntrack act_bpf brcmfmac brcmutil; do
+    ko=$(find "$ROOTFS/lib/modules/${KVER}" -name "${m}.ko" | head -n1)
+    [ -n "$ko" ] || { echo "校验失败：rootfs 缺 ${m}.ko"; return 1; }
+    sz=$(env -u LD_LIBRARY_PATH PATH="$TC/bin:$PATH" \
+         aarch64-openwrt-linux-musl-objdump -h "$ko" | awk '/this_module/{print $3}')
+    [ "$sz" = "000004c0" ] || { echo "校验失败：${m}.ko this_module=$sz != 000004c0"; return 1; }
+    vm=$(strings "$ko" | sed -n 's/^vermagic=//p' | head -1)
+    [ "$vm" = "$KVER SMP mod_unload aarch64" ] \
+      || { echo "校验失败：${m}.ko vermagic=[$vm] 不符"; return 1; }
+  done
   [ -f "$ROOTFS/lib/apk/packages/luci-app-amlogic.list" ] \
     || { echo "校验失败：rootfs 缺 luci-app-amlogic"; return 1; }
+  [ -f "$ROOTFS/lib/apk/packages/libmesa-panfrost.list" ] \
+    || { echo "校验失败：rootfs 缺 libmesa-panfrost（Panfrost Mesa 驱动）"; return 1; }
+  [ -f "$ROOTFS/lib/apk/packages/libdrm.list" ] \
+    || { echo "校验失败：rootfs 缺 libdrm"; return 1; }
+  grep -q '^CONFIG_DEBUG_INFO_BTF=y$' "$K/.config" \
+    || { echo "校验失败：内核配置未启用 CONFIG_DEBUG_INFO_BTF（honk 需要自带 BTF）"; return 1; }
+  grep -q '^CONFIG_COMMON_CLK_PWM=y$' "$K/.config" \
+    || { echo "校验失败：内核配置未启用 CONFIG_COMMON_CLK_PWM（wifi32k PWM 时钟）"; return 1; }
+  grep -q '^CONFIG_WLAN_VENDOR_BROADCOM=y$' "$K/.config" \
+    || { echo "校验失败：内核配置未启用 CONFIG_WLAN_VENDOR_BROADCOM"; return 1; }
+  grep -q '^CONFIG_BRCMUTIL=m$' "$K/.config" \
+    || { echo "校验失败：内核配置未启用 CONFIG_BRCMUTIL=m"; return 1; }
+  grep -q '^CONFIG_BRCMFMAC=m$' "$K/.config" \
+    || { echo "校验失败：内核配置未启用 CONFIG_BRCMFMAC=m"; return 1; }
+  grep -q '^CONFIG_BRCMFMAC_SDIO=y$' "$K/.config" \
+    || { echo "校验失败：内核配置未启用 CONFIG_BRCMFMAC_SDIO=y"; return 1; }
+  [ -s "$ROOTFS/lib/firmware/brcm/brcmfmac4339-sdio.bin" ] \
+    || { echo "校验失败：rootfs 缺 BCM4339 固件 brcmfmac4339-sdio.bin"; return 1; }
+  local nvram="$ROOTFS/lib/firmware/brcm/brcmfmac4339-sdio.amlogic,sc2.txt"
+  [ -s "$nvram" ] && grep -qE '^macaddr=9E:62:' "$nvram" \
+    || { echo "校验失败：rootfs 缺 amlogic,sc2 NVRAM 或随机 MAC"; return 1; }
+  local pkg
+  for pkg in honk luci-app-honk luci-lib-daeuniverse luci-i18n-daeuniverse-zh-cn \
+             vmlinux-btf-builtin easytier luci-app-easytier luci-i18n-easytier-zh-cn; do
+    [ -f "$ROOTFS/lib/apk/packages/${pkg}.list" ] \
+      || { echo "校验失败：rootfs 缺软件包 $pkg"; return 1; }
+  done
+  if [ -e "$ROOTFS/lib/apk/packages/vmlinux-btf.list" ]; then
+    echo "校验失败：不应安装 daeuniverse/官方 vmlinux-btf 数据包（只允许 vmlinux-btf-builtin）"; return 1
+  fi
+  [ -x "$ROOTFS/usr/bin/honk-core" ] && [ -f "$ROOTFS/etc/init.d/honk" ] \
+    && [ -f "$ROOTFS/etc/config/honk" ] \
+    || { echo "校验失败：rootfs 缺 honk 程序或服务配置"; return 1; }
+  if [ -e "$ROOTFS/usr/bin/dae" ] || [ -e "$ROOTFS/lib/apk/packages/dae.list" ] \
+      || [ -e "$ROOTFS/lib/apk/packages/luci-app-dae.list" ]; then
+    echo "校验失败：只要求 honk，rootfs 不应包含 dae"; return 1
+  fi
+  [ -x "$ROOTFS/usr/bin/easytier-core" ] && [ -x "$ROOTFS/usr/bin/easytier-cli" ] \
+    && [ -f "$ROOTFS/etc/init.d/easytier" ] && [ -f "$ROOTFS/etc/config/easytier" ] \
+    && [ -f "$ROOTFS/usr/lib/lua/luci/controller/easytier.lua" ] \
+    || { echo "校验失败：rootfs 缺 EasyTier 核心或 LuCI 资源"; return 1; }
+  [ -f "$ROOTFS/etc/apk/keys/daeuniverse.pem" ] \
+    && [ "$(md5sum "$R/board/s905x4/rootfs/etc/apk/keys/daeuniverse.pem" | cut -d' ' -f1)" = \
+         "$(md5sum "$ROOTFS/etc/apk/keys/daeuniverse.pem" | cut -d' ' -f1)" ] \
+    || { echo "校验失败：rootfs daeuniverse 公钥缺失或不一致"; return 1; }
+  local dae_feed="$ROOTFS/etc/apk/repositories.d/daeuniverse.list"
+  [ -f "$dae_feed" ] \
+    && grep -qxF '@daeuniverse https://openwrt.daeuniverse.org/25.12/packages/aarch64_generic/packages.adb' "$dae_feed" \
+    || { echo "校验失败：rootfs daeuniverse 源配置不正确"; return 1; }
+  if grep -q 'kmods' "$dae_feed"; then
+    echo "校验失败：daeuniverse 源不应包含 kmods 行"; return 1
+  fi
   if [ -e "$ROOTFS/usr/bin/frpc" ] || [ -e "$ROOTFS/usr/bin/frps" ] \
       || [ -e "$ROOTFS/etc/init.d/frpc" ] || [ -e "$ROOTFS/etc/init.d/frps" ]; then
     echo "校验失败：frp 已默认禁用，rootfs 不应包含 frpc/frps"; return 1
@@ -585,6 +871,12 @@ verify() {
     || { echo "校验失败：98-argon-theme 与 board 版本不一致"; return 1; }
   sh -n "$ROOTFS/etc/uci-defaults/98-argon-theme" \
     || { echo "校验失败：98-argon-theme 语法错误"; return 1; }
+  [ -x "$ROOTFS/etc/uci-defaults/97-wifi-config" ] \
+    && [ "$(md5sum "$R/board/s905x4/rootfs/etc/uci-defaults/97-wifi-config" | cut -d' ' -f1)" = \
+         "$(md5sum "$ROOTFS/etc/uci-defaults/97-wifi-config" | cut -d' ' -f1)" ] \
+    || { echo "校验失败：rootfs 缺可执行 /etc/uci-defaults/97-wifi-config 或与 board 版本不一致"; return 1; }
+  sh -n "$ROOTFS/etc/uci-defaults/97-wifi-config" \
+    || { echo "校验失败：97-wifi-config 语法错误"; return 1; }
   local f b
   for f in "$R"/board/s905x4/rootfs/usr/sbin/openwrt-*; do
     b=$(basename "$f")
@@ -617,6 +909,14 @@ verify() {
   [ "$(md5sum "$R/board/s905x4/rootfs/etc/amlogic_backup_list.conf" | cut -d' ' -f1)" = \
     "$(md5sum "$ROOTFS/etc/amlogic_backup_list.conf" | cut -d' ' -f1)" ] \
     || { echo "校验失败：rootfs /etc/amlogic_backup_list.conf 与 board 版本不一致"; return 1; }
+  local upjs="$ROOTFS/www/luci-static/resources/view/amlogic/upload.js"
+  [ -f "$upjs" ] || { echo "校验失败：rootfs 缺 amlogic upload.js"; return 1; }
+  [ "$(md5sum "$R/board/s905x4/rootfs/www/luci-static/resources/view/amlogic/upload.js" | cut -d' ' -f1)" = \
+    "$(md5sum "$upjs" | cut -d' ' -f1)" ] \
+    || { echo "校验失败：rootfs amlogic upload.js 与 board 版本不一致"; return 1; }
+  grep -q 'cgi-upload' "$upjs" && ! grep -q 'upload_chunk' "$upjs" \
+    || { echo "校验失败：amlogic upload.js 未切换到 cgi-upload 流式上传"; return 1; }
+  [ -e "$ROOTFS/www/cgi-bin/cgi-upload" ] || { echo "校验失败：rootfs 缺 cgi-upload"; return 1; }
   for b in './etc/easytier/' './etc/honk/config.dae' './etc/honk/data/state/'; do
     grep -qxF "$b" "$ROOTFS/etc/amlogic_backup_list.conf" \
       || { echo "校验失败：备份清单缺 $b"; return 1; }
@@ -629,7 +929,7 @@ verify() {
 
   verify_cleanup
   trap - EXIT
-  echo "校验 OK（overlay/补丁无漂移；image：bootfs 内核/DTB md5、box-config 注入点、rootfs 版本/模块 ABI、板级脚本/备份表/inittab/Argon 主题/镜像源）"
+  echo "校验 OK（overlay/补丁无漂移；image：bootfs 内核/DTB md5、box-config 注入点、rootfs 版本/模块 ABI、板级脚本/备份表/inittab/Argon 主题/Panfrost+Mesa/honk+EasyTier/BRCM4339 WiFi/镜像源/流式上传）"
 }
 
 # 只维护本项目的规范命名固件，每个目录只保留最近 KEEP_IMAGES 份
@@ -735,12 +1035,13 @@ run_step "离线校验"                  verify
 run_step "日志审计"                  log_audit
 run_step "输出产物（保留 out / 移动到下载）" deliver
 
-printf '\n\033[1;32m==== 全部完成（总耗时 %ds）====\033[0m\n' "$SECONDS"
+finalize_build 0
+printf '\n\033[1;32m==== 全部完成（总耗时 %ds）====\033[0m\n' "${BUILD_TOTAL_SECONDS:-$SECONDS}"
 [ -s "$STATE" ] && . "$STATE"
 if [ -z "${DEST:-}" ] && [ -n "${LOCAL:-}" ]; then DEST="$LOCAL"; fi
 if [ -z "${DEST:-}" ]; then
   DEST=$(find "$A" -name "*.img.gz" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
   [ -n "$DEST" ] && MD5=$(md5sum "$DEST" | cut -d' ' -f1)
 fi
-printf '固件: %s\nMD5 : %s\n日志: %s\n' "${DEST:-（未找到产物，见日志）}" "${MD5:-—}" "$LOG"
-printf '上机验证清单见 MIGRATION.md §7（USB 启动 / eth 图标插拔 / thermal 温度 / 官方 kmod ABI / eMMC 冷启动）。\n'
+printf '固件: %s\nMD5 : %s\n日志: %s\n摘要: %s\n' "${DEST:-（未找到产物，见日志）}" "${MD5:-—}" "$LOG" "$SUMMARY"
+printf '上机验证清单见 PROJECT.md §7。\n'
